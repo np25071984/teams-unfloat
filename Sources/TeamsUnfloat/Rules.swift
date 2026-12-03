@@ -53,61 +53,32 @@ enum Rules {
             && abs(size.height - floatingSize.height) < frameTolerance
     }
 
-    /// Whether to minimize a floating window now. Not when it is already
-    /// minimized or you restored it from the Dock, and not while Teams is the
-    /// active app: you are at Teams then, and Teams takes the floating window
-    /// away itself [F3]. Not "a Teams window is on screen", since the meeting
+    /// Whether to minimize a floating window now, one that is on screen and
+    /// not minimized yet. While another app is active, always. While Teams is
+    /// active, as when you minimize the meeting window and work in another
+    /// Teams window [F30], only once the event has settled, since Teams takes
+    /// the floating window away itself when the meeting window is back in view
+    /// [F3]; and not while the floating window has focus, as when you click it.
+    /// "Teams is active", not "a Teams window is on screen", since the meeting
     /// window counts as on screen even when another app covers it [F24].
-    static func shouldMinimize(isMinimized: Bool, isKept: Bool, teamsIsActive: Bool) -> Bool {
-        !isMinimized && !isKept && !teamsIsActive
+    static func shouldMinimize(isMinimized: Bool, teamsIsActive: Bool, isFocused: Bool, settled: Bool) -> Bool {
+        guard !isMinimized else { return false }
+        return !teamsIsActive || (settled && !isFocused)
     }
 
     /// Whether to minimize quietly: hide Teams, minimize, show Teams again,
-    /// which has no animation [F22]. Only ever asked while Teams is not the
-    /// active app, so hiding it takes no focus away [F23]. Not when Teams is
-    /// already hidden, since showing it again would undo your ⌘H, and not soon
-    /// after the last quiet minimize.
-    static func shouldMinimizeQuietly(teamsIsHidden: Bool, secondsSinceLastQuiet: TimeInterval) -> Bool {
-        !teamsIsHidden && secondsSinceLastQuiet >= quietRepeatGuard
-    }
-
-    /// Whether you are back at Teams, which ends a keep: Teams is the active
-    /// app and its focused window is not the floating window. Restoring the
-    /// floating window from the Dock makes Teams active too, and must not end
-    /// the keep it starts [F5].
-    static func isBackAtTeams(teamsIsActive: Bool, focusedIsFloating: Bool) -> Bool {
-        teamsIsActive && !focusedIsFloating
+    /// which has no animation [F22]. Not while Teams is the active app, since
+    /// hiding it would take your focus away [F23]; not when Teams is already
+    /// hidden, since showing it again would undo your ⌘H; and not soon after
+    /// the last quiet minimize.
+    static func shouldMinimizeQuietly(
+        teamsIsActive: Bool, teamsIsHidden: Bool, secondsSinceLastQuiet: TimeInterval
+    ) -> Bool {
+        !teamsIsActive && !teamsIsHidden && secondsSinceLastQuiet >= quietRepeatGuard
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < frameTolerance && abs(a.minY - b.minY) < frameTolerance
             && abs(a.width - b.width) < frameTolerance && abs(a.height - b.height) < frameTolerance
     }
-}
-
-/// The floating window you restored from the Dock, which is left alone until
-/// you are back at a Teams window or minimize it yourself. teams-unfloat never
-/// restores a window and never minimizes the kept one, so both events are yours.
-struct Keeper<Window: Equatable> {
-    private(set) var kept: Window?
-
-    func isKept(_ window: Window) -> Bool { kept == window }
-
-    mutating func restoredFromDock(_ window: Window) { kept = window }
-
-    /// Returns whether this ended a keep.
-    mutating func minimized(_ window: Window) -> Bool {
-        guard isKept(window) else { return false }
-        kept = nil
-        return true
-    }
-
-    /// Returns whether this ended a keep.
-    mutating func backAtTeams() -> Bool {
-        guard kept != nil else { return false }
-        kept = nil
-        return true
-    }
-
-    mutating func reset() { kept = nil }
 }
