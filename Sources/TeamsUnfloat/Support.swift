@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-let version = "0.0.1"
+let version = "0.1.0"
 
 extension CommandLine {
     /// This binary's absolute path, symlinks resolved: what launchd must run,
@@ -14,6 +14,18 @@ extension CommandLine {
         var resolved = [CChar](repeating: 0, count: Int(PATH_MAX))
         return realpath(buffer, &resolved) != nil ? String(cString: resolved) : String(cString: buffer)
     }
+}
+
+/// A value the main thread changes and the control socket's thread reads.
+final class Shared<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) { self.value = value }
+
+    var current: Value { lock.withLock { value } }
+
+    func update(_ change: (inout Value) -> Void) { lock.withLock { change(&value) } }
 }
 
 // Everything goes to the unified log, at notice level or above so that

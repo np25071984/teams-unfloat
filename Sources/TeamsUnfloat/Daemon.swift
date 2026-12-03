@@ -13,7 +13,8 @@ import AppKit
 
 final class Daemon {
     private let unfloater = Unfloater()
-    private var running = false
+    /// Whether it has started watching Teams; read by `status` too.
+    private let running = Shared(false)
     private var permissionTimer: Timer?
     private var permissionCheck: DispatchWorkItem?
     private var permissionObserver: PermissionObserver?
@@ -62,6 +63,11 @@ final class Daemon {
     }
 
     func run() -> Never {
+        // A control client that hangs up before its answer would otherwise
+        // kill the service when the answer is written. Ignored for the whole
+        // process, before the socket opens, since the socket's own option
+        // cannot be set once the client is gone [F32].
+        signal(SIGPIPE, SIG_IGN)
         if Control.request("ping", timeout: 1) != nil {
             fputs("teams-unfloat: already running (\(Control.path))\n", stderr)
             exit(1)
@@ -70,7 +76,16 @@ final class Daemon {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
 
-        guard Control.serve({ [weak self] in self?.answer($0) ?? "" }) else {
+        // Without the socket, `status` cannot reach this service and a second
+        // one would not see it running, so a broken socket means a restart.
+        let served = Control.serve({ [weak self] in self?.answer($0) ?? "" }) { reason in
+            DispatchQueue.main.async {
+                Log.warn("control socket stopped accepting (\(reason)); restarting")
+                Control.removeSocket()
+                exit(Self.restartExitCode)
+            }
+        }
+        guard served else {
             fputs("teams-unfloat: cannot open the control socket at \(Control.path)\n", stderr)
             exit(1)
         }
@@ -100,8 +115,8 @@ final class Daemon {
     }
 
     private func start() {
-        guard !running else { return }
-        running = true
+        guard !running.current else { return }
+        running.update { $0 = true }
         try? FileManager.default.removeItem(atPath: Self.permissionTakenMarker)
         permissionTimer?.invalidate()
         permissionTimer = nil
@@ -127,7 +142,7 @@ final class Daemon {
     /// it agrees with the first, so that one wrong answer after a change to
     /// another app's entry does not restart the service.
     private func checkPermission(confirming: Bool = false) {
-        switch Self.afterPermissionChange(running: running, trusted: AXIsProcessTrusted()) {
+        switch Self.afterPermissionChange(running: running.current, trusted: AXIsProcessTrusted()) {
         case .start:
             Log.info("Accessibility permission granted")
             start()
@@ -163,18 +178,24 @@ final class Daemon {
 
     // MARK: Control socket
 
-    /// Called on the socket's thread; everything else runs on the main thread.
+    /// Called on the socket's thread, which reads only what is `Shared`, so
+    /// that it answers at once even while the main thread waits for Teams.
     private func answer(_ command: String) -> String {
         switch command {
         case "ping": return "pong\n"
-        case "status": return DispatchQueue.main.sync { status() }
+        case "status": return status()
         default: return "unknown command: \(command)\n"
         }
     }
 
     private func status() -> String {
         let up = Int(Date().timeIntervalSince(launched))
-        let teams = unfloater.teamsPID.map { "running, pid \($0)" } ?? "not running"
+        let report = unfloater.report.current
+        let teams = report.teamsPID.map { "running, pid \($0)" } ?? "not running"
+        let floating = !running.current ? "waiting for Accessibility permission"
+            : report.checked.map {
+                "\(report.floating) (checked \(Self.duration(Int(Date().timeIntervalSince($0)))) ago)"
+            } ?? report.floating
         return [
             "version:         \(version)",
             "pid:             \(getpid())",
@@ -182,8 +203,8 @@ final class Daemon {
             "binary:          \(CommandLine.executable)",
             "accessibility:   \(AXIsProcessTrusted() ? "allowed" : "NOT ALLOWED (System Settings → Privacy & Security → Accessibility, or Device Control and Data Access on macOS 27)")",
             "teams:           \(teams)",
-            "floating window: \(running ? unfloater.floatingState : "waiting for Accessibility permission")",
-            "minimized:       \(unfloater.minimizedCount) since start",
+            "floating window: \(floating)",
+            "minimized:       \(report.minimizedCount) since start",
         ].joined(separator: "\n") + "\n"
     }
 

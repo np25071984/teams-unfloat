@@ -40,6 +40,18 @@ enum Rules {
     /// open it: hiding again would go round in a loop [F20].
     static let quietRepeatGuard: TimeInterval = 2
 
+    /// How long a check may spend asking Teams before it gives up and counts
+    /// as unanswered [F31], so that a slow Teams cannot hold the main thread,
+    /// where every event is handled, for long.
+    static let checkBudget: TimeInterval = 1
+
+    /// A check that Teams did not answer, slow or hung, is tried again this
+    /// long after [F31], up to `maxRetries` times after one event, so that a
+    /// floating window that appeared while Teams was busy is still minimized,
+    /// and a hung Teams is not asked forever.
+    static let retryDelay: TimeInterval = 0.5
+    static let maxRetries = 10
+
     /// Whether one of Teams' windows is the floating window: by its English
     /// title, or, in any language, by its subrole, level and size together.
     /// `layer` is the window server's level for the window, nil when it does
@@ -75,6 +87,30 @@ enum Rules {
         teamsIsActive: Bool, teamsIsHidden: Bool, secondsSinceLastQuiet: TimeInterval
     ) -> Bool {
         !teamsIsActive && !teamsIsHidden && secondsSinceLastQuiet >= quietRepeatGuard
+    }
+
+    /// Whether to check again after a check that Teams did not answer in full.
+    static func shouldRetry(unanswered: Bool, retriesSoFar: Int) -> Bool {
+        unanswered && retriesSoFar < maxRetries
+    }
+
+    /// How Teams answered a call: done; not in time, slow or hung [F31]; or
+    /// refused, as for a window it has just closed.
+    enum Answer: Equatable { case done, unanswered, refused }
+
+    /// Whether to check again after a quiet minimize failed: only when Teams
+    /// did not answer in time. A refused one is for a window that is gone, as
+    /// when Teams takes the floating window away itself during the hide.
+    static func shouldCheckAgain(afterMinimize answer: Answer) -> Bool {
+        answer == .unanswered
+    }
+
+    /// Whether Teams is watched, from how it answered the two notifications
+    /// asked for: new windows, which are what matter, must be accepted; focus
+    /// changes may be refused, and Teams is then watched without them, but
+    /// one left unanswered is asked for again by the next check [F31].
+    static func isWatching(windowCreated: Answer, focusChanged: Answer) -> Bool {
+        windowCreated == .done && focusChanged != .unanswered
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
