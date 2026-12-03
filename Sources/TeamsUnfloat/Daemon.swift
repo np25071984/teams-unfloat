@@ -36,6 +36,18 @@ final class Daemon {
     /// `EX_TEMPFAIL`, "try again later".
     static let restartExitCode: Int32 = 75
 
+    /// Left by a service that exits because the permission was taken away, and
+    /// removed once it is granted again, so the services launchd starts in
+    /// between wait without asking: switched off on purpose, it should not
+    /// bring the permission dialog back.
+    static var permissionTakenMarker: String {
+        (Control.directory as NSString).appendingPathComponent("teams-unfloat.permission-taken")
+    }
+
+    /// Whether to ask for the permission, which shows the system's dialog: only
+    /// when it has not been taken away from an earlier run.
+    static func shouldPromptForPermission(takenAwayBefore: Bool) -> Bool { !takenAwayBefore }
+
     enum PermissionAction: Equatable { case start, restart, none }
 
     /// What to do once the Accessibility list has changed: start when the
@@ -71,10 +83,15 @@ final class Daemon {
         if AXIsProcessTrusted() {
             start()
         } else {
-            Log.warn("no Accessibility permission yet; waiting for it")
-            // Adds teams-unfloat to the list in System Settings, so there is a switch to flip.
-            _ = AXIsProcessTrustedWithOptions(
-                [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            let takenAway = FileManager.default.fileExists(atPath: Self.permissionTakenMarker)
+            if Self.shouldPromptForPermission(takenAwayBefore: takenAway) {
+                Log.warn("no Accessibility permission yet; waiting for it")
+                // Adds teams-unfloat to the list in System Settings, so there is a switch to flip.
+                _ = AXIsProcessTrustedWithOptions(
+                    [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            } else {
+                Log.warn("Accessibility permission was switched off; waiting for it to be switched on")
+            }
             waitForPermission()
         }
 
@@ -85,6 +102,7 @@ final class Daemon {
     private func start() {
         guard !running else { return }
         running = true
+        try? FileManager.default.removeItem(atPath: Self.permissionTakenMarker)
         permissionTimer?.invalidate()
         permissionTimer = nil
         unfloater.start()
@@ -121,6 +139,7 @@ final class Daemon {
                 return
             }
             Log.warn("Accessibility permission taken away; restarting to wait for it")
+            FileManager.default.createFile(atPath: Self.permissionTakenMarker, contents: nil)
             Control.removeSocket()
             exit(Self.restartExitCode)
         case .none:
