@@ -3,7 +3,7 @@
 // Only events wake it: Teams creating or retitling a window, the focused
 // window changing, another app becoming active, another Space. Each runs a
 // check at once and two more shortly after [F2, F21]; with no events there is
-// no work at all. What to do is decided in Rules and Keeper; this class only
+// no work at all. What to do is decided in Rules; this class only
 // asks macOS and acts.
 
 import AppKit
@@ -12,10 +12,6 @@ import ApplicationServices
 final class Unfloater {
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
-    private var keeper = Keeper<AXUIElement>()
-    /// Floating windows watched for being minimized and restored, so the ones
-    /// open before the service started are watched too.
-    private var watched: [AXUIElement] = []
     /// The checks that follow the latest event; a newer event replaces them.
     private var settleChecks: [DispatchWorkItem] = []
     /// Between hiding Teams and showing it again, when its windows say nothing
@@ -42,7 +38,6 @@ final class Unfloater {
         guard let pid = teamsPID else { return "Teams is not running" }
         let windows = floatingWindows(pid: pid)
         guard !windows.isEmpty else { return "none" }
-        if windows.contains(where: keeper.isKept) { return "kept: you restored it from the Dock" }
         let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
         if windows.contains(where: { !Self.isMinimized($0) && Self.isListed($0, in: onScreen) }) { return "showing" }
         return "minimized or out of view"
@@ -50,59 +45,50 @@ final class Unfloater {
 
     // MARK: Checks
 
-    /// Checks now, then again after each of `Rules.settleDelays`.
+    /// Checks now, then again, settled, after each of `Rules.settleDelays`.
     private func event() {
-        check()
+        check(settled: false)
         settleChecks.forEach { $0.cancel() }
         settleChecks = Rules.settleDelays.map { delay in
-            let item = DispatchWorkItem { [weak self] in self?.check() }
+            let item = DispatchWorkItem { [weak self] in self?.check(settled: true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
             return item
         }
     }
 
-    private func check() {
+    /// `settled`: one of the checks that follow an event, not the one at once.
+    private func check(settled: Bool) {
         guard !minimizingQuietly else { return }
         guard let app = Self.teams() else {
-            observedPID = 0
-            keeper.reset()
-            watched.removeAll()
+            stopObserving()
             return
         }
         let pid = app.processIdentifier
         observe(pid: pid)
         let windows = floatingWindows(pid: pid)
-        guard !windows.isEmpty else {
-            watched.removeAll()
-            return
-        }
-        let focusedIsFloating = focusedWindow(pid: pid).map { focused in windows.contains(focused) } ?? false
-        if Rules.isBackAtTeams(teamsIsActive: app.isActive, focusedIsFloating: focusedIsFloating),
-           keeper.backAtTeams() {
-            Log.info("back at Teams; the floating window is minimized again next time")
-        }
+        guard !windows.isEmpty else { return }
         let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
-        for window in windows {
-            if !watched.contains(window) {
-                watch(window)
-                watched.append(window)
-            }
-            if Self.isListed(window, in: onScreen) { minimize(window, pid: pid, via: "check") }
+        for window in windows where Self.isListed(window, in: onScreen) {
+            minimize(window, pid: pid, settled: settled, known: true, via: settled ? "check" : "event")
         }
-        watched.removeAll { !windows.contains($0) }
     }
 
-    private func minimize(_ window: AXUIElement, pid: pid_t, via source: String) {
+    /// `known`: already found to be the floating window by this check, so its
+    /// shape is not matched again.
+    private func minimize(_ window: AXUIElement, pid: pid_t, settled: Bool, known: Bool = false, via source: String) {
         guard !minimizingQuietly,
-              isFloatingWindow(window, pid: pid),
-              let app = NSRunningApplication(processIdentifier: pid),
-              Rules.shouldMinimize(
-                isMinimized: Self.isMinimized(window), isKept: keeper.isKept(window),
-                teamsIsActive: app.isActive)
+              known || isFloatingWindow(window, pid: pid),
+              let app = NSRunningApplication(processIdentifier: pid)
+        else { return }
+        // Focus matters only while Teams is active, so it is asked for only then.
+        let isFocused = app.isActive && (focusedWindow(pid: pid).map { CFEqual($0, window) } ?? false)
+        guard Rules.shouldMinimize(
+            isMinimized: Self.isMinimized(window), teamsIsActive: app.isActive, isFocused: isFocused, settled: settled)
         else { return }
         minimizedCount += 1
         guard Rules.shouldMinimizeQuietly(
-            teamsIsHidden: app.isHidden, secondsSinceLastQuiet: Date().timeIntervalSince(lastQuietMinimize))
+            teamsIsActive: app.isActive, teamsIsHidden: app.isHidden,
+            secondsSinceLastQuiet: Date().timeIntervalSince(lastQuietMinimize))
         else {
             Self.setMinimized(window)
             Log.info("minimized the floating window (\(source))")
@@ -128,12 +114,7 @@ final class Unfloater {
 
     private func observe(pid: pid_t) {
         guard pid != observedPID else { return }
-        if let old = observer {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode)
-            observer = nil
-        }
-        keeper.reset()
-        watched.removeAll()
+        stopObserving()
         var created: AXObserver?
         guard AXObserverCreate(pid, Self.callback, &created) == .success, let new = created else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
@@ -149,14 +130,19 @@ final class Unfloater {
         Log.info("watching Teams, pid \(pid)")
     }
 
-    /// A floating window's title, which can come after it is created, and its
-    /// being minimized and restored, which say what you did with it [F5].
+    private func stopObserving() {
+        if let old = observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode)
+            observer = nil
+        }
+        observedPID = 0
+    }
+
+    /// A new window's title, which can come after it is created.
     private func watch(_ window: AXUIElement) {
         guard let observer else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        for name in [kAXTitleChangedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification] {
-            AXObserverAddNotification(observer, window, name as CFString, refcon)
-        }
+        AXObserverAddNotification(observer, window, kAXTitleChangedNotification as CFString, refcon)
     }
 
     private static let callback: AXObserverCallback = { _, element, notification, refcon in
@@ -171,23 +157,13 @@ final class Unfloater {
         switch name {
         case kAXWindowCreatedNotification:
             watch(element)
-            minimize(element, pid: pid, via: "new window")
+            minimize(element, pid: pid, settled: false, via: "new window")
             event()
         case kAXTitleChangedNotification:
-            minimize(element, pid: pid, via: "title")
+            minimize(element, pid: pid, settled: false, via: "title")
             event()
         case kAXFocusedWindowChangedNotification:
             event()
-        // A window found by its shape may not be at its level in the window
-        // server's list yet as it comes back from the Dock, so one already
-        // known to be the floating window counts as it [F29].
-        case kAXWindowDeminiaturizedNotification where watched.contains(element) || isFloatingWindow(element, pid: pid):
-            keeper.restoredFromDock(element)
-            Log.info("keeping the floating window: restored from the Dock")
-        case kAXWindowMiniaturizedNotification:
-            if keeper.minimized(element) {
-                Log.info("you minimized the floating window; it is minimized again next time")
-            }
         default:
             break
         }
