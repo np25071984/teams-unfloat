@@ -256,7 +256,10 @@ final class Unfloater {
         if Rules.isFloatingWindow(title: title) { return true }
         let subrole = attribute(window, kAXSubroleAttribute) as? String
         guard subrole == Rules.floatingSubrole, let frame = frame(of: window) else { return false }
-        let layer = server().first { Rules.sameFrame($0.frame, frame) }?.layer
+        // Another of Teams' windows can share the frame at another level, so
+        // the floating level counts if any window with this frame has it.
+        let sameFrame = server().filter { Rules.sameFrame($0.frame, frame) }
+        let layer = sameFrame.contains { $0.layer == Rules.floatingLayer } ? Rules.floatingLayer : sameFrame.first?.layer
         return Rules.isFloatingWindow(title: title, subrole: subrole, size: frame.size, layer: layer)
     }
 

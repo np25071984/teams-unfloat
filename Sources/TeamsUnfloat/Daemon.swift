@@ -105,12 +105,21 @@ final class Daemon {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionSettle, execute: item)
     }
 
-    private func checkPermission() {
+    /// `confirming`: the second reading before a restart, which exits only if
+    /// it agrees with the first, so that one wrong answer after a change to
+    /// another app's entry does not restart the service.
+    private func checkPermission(confirming: Bool = false) {
         switch Self.afterPermissionChange(running: running, trusted: AXIsProcessTrusted()) {
         case .start:
             Log.info("Accessibility permission granted")
             start()
         case .restart:
+            guard confirming else {
+                let item = DispatchWorkItem { [weak self] in self?.checkPermission(confirming: true) }
+                permissionCheck = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionSettle, execute: item)
+                return
+            }
             Log.warn("Accessibility permission taken away; restarting to wait for it")
             Control.removeSocket()
             exit(Self.restartExitCode)
