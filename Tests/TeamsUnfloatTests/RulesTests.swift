@@ -113,10 +113,37 @@ struct RulesTests {
         #expect(!Rules.shouldRetry(unanswered: true, retriesSoFar: Rules.maxRetries))
     }
 
-    @Test("status answers before its client gives up, even after waiting for a check in progress, each at most its budget plus one call")
-    func statusWithinClientTimeout() {
-        let oneCheck = Rules.checkBudget + Double(Unfloater.messagingTimeout)
-        #expect(2 * oneCheck < Double(Control.requestTimeout))
+    @Test("a quiet minimize Teams did not answer in time is checked again, so the window is still minimized once Teams answers")
+    func checkAgainAfterUnansweredMinimize() {
+        #expect(Rules.shouldCheckAgain(afterMinimize: .unanswered))
+    }
+
+    @Test("a quiet minimize Teams refused is not: the window is gone, as when Teams took it away during the hide")
+    func noCheckAfterRefusedMinimize() {
+        #expect(!Rules.shouldCheckAgain(afterMinimize: .refused))
+        #expect(!Rules.shouldCheckAgain(afterMinimize: .done))
+    }
+
+    @Test("Teams is watched once it accepts new-window notifications, which are what matter")
+    func watchingWithBoth() {
+        #expect(Rules.isWatching(windowCreated: .done, focusChanged: .done))
+    }
+
+    @Test("a refused focus notification does not stop Teams being watched for new windows")
+    func watchingWithoutFocus() {
+        #expect(Rules.isWatching(windowCreated: .done, focusChanged: .refused))
+    }
+
+    @Test("an unanswered notification leaves Teams unwatched, so the next check asks again", arguments: [
+        (Rules.Answer.done, Rules.Answer.unanswered), (.unanswered, .refused),
+    ])
+    func notWatchingWhileUnanswered(windowCreated: Rules.Answer, focusChanged: Rules.Answer) {
+        #expect(!Rules.isWatching(windowCreated: windowCreated, focusChanged: focusChanged))
+    }
+
+    @Test("Teams is not watched without new-window notifications")
+    func notWatchingWithoutNewWindows() {
+        #expect(!Rules.isWatching(windowCreated: .refused, focusChanged: .done))
     }
 
     @Test("frames less than a point apart are the same window, since both sources report whole points")

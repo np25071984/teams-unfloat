@@ -36,11 +36,13 @@ enum Control {
 
     // MARK: Client
 
-    /// How long a command waits for the service's answer, in seconds: longer
-    /// than `status` can take while Teams is slow (`Rules.checkBudget`).
+    /// How long a command waits for the service's answer, in seconds. The
+    /// service answers at once, without asking Teams, so this is only for a
+    /// service that is stuck.
     static let requestTimeout = 5
 
-    /// The service's answer, or nil if no service is listening.
+    /// The service's answer, or nil if no service is listening or it does not
+    /// answer within `timeout`.
     static func request(_ command: String, timeout: Int = requestTimeout) -> String? {
         guard var addr = address() else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -63,7 +65,8 @@ enum Control {
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
             let n = read(fd, &chunk, chunk.count)
-            if n <= 0 { break }
+            if n < 0 { return nil }
+            if n == 0 { break }
             data.append(contentsOf: chunk[0..<n])
         }
         return String(decoding: data, as: UTF8.self)

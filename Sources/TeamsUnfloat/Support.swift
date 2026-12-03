@@ -16,6 +16,18 @@ extension CommandLine {
     }
 }
 
+/// A value the main thread changes and the control socket's thread reads.
+final class Shared<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) { self.value = value }
+
+    var current: Value { lock.withLock { value } }
+
+    func update(_ change: (inout Value) -> Void) { lock.withLock { change(&value) } }
+}
+
 // Everything goes to the unified log, at notice level or above so that
 // `log stream` shows it without flags [F12]; `teams-unfloat logs` follows it.
 enum Log {

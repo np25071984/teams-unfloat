@@ -41,8 +41,8 @@ enum Rules {
     static let quietRepeatGuard: TimeInterval = 2
 
     /// How long a check may spend asking Teams before it gives up and counts
-    /// as unanswered [F31]. `status` waits for a check in progress, then makes
-    /// its own, both within the time its client waits.
+    /// as unanswered [F31], so that a slow Teams cannot hold the main thread,
+    /// where every event is handled, for long.
     static let checkBudget: TimeInterval = 1
 
     /// A check that Teams did not answer, slow or hung, is tried again this
@@ -92,6 +92,25 @@ enum Rules {
     /// Whether to check again after a check that Teams did not answer in full.
     static func shouldRetry(unanswered: Bool, retriesSoFar: Int) -> Bool {
         unanswered && retriesSoFar < maxRetries
+    }
+
+    /// How Teams answered a call: done; not in time, slow or hung [F31]; or
+    /// refused, as for a window it has just closed.
+    enum Answer: Equatable { case done, unanswered, refused }
+
+    /// Whether to check again after a quiet minimize failed: only when Teams
+    /// did not answer in time. A refused one is for a window that is gone, as
+    /// when Teams takes the floating window away itself during the hide.
+    static func shouldCheckAgain(afterMinimize answer: Answer) -> Bool {
+        answer == .unanswered
+    }
+
+    /// Whether Teams is watched, from how it answered the two notifications
+    /// asked for: new windows, which are what matter, must be accepted; focus
+    /// changes may be refused, and Teams is then watched without them, but
+    /// one left unanswered is asked for again by the next check [F31].
+    static func isWatching(windowCreated: Answer, focusChanged: Answer) -> Bool {
+        windowCreated == .done && focusChanged != .unanswered
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
