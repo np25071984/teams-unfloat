@@ -40,6 +40,18 @@ enum Rules {
     /// open it: hiding again would go round in a loop [F20].
     static let quietRepeatGuard: TimeInterval = 2
 
+    /// How long a check may spend asking Teams before it gives up and counts
+    /// as unanswered [F31]. `status` waits for a check in progress, then makes
+    /// its own, both within the time its client waits.
+    static let checkBudget: TimeInterval = 1
+
+    /// A check that Teams did not answer, slow or hung, is tried again this
+    /// long after [F31], up to `maxRetries` times after one event, so that a
+    /// floating window that appeared while Teams was busy is still minimized,
+    /// and a hung Teams is not asked forever.
+    static let retryDelay: TimeInterval = 0.5
+    static let maxRetries = 10
+
     /// Whether one of Teams' windows is the floating window: by its English
     /// title, or, in any language, by its subrole, level and size together.
     /// `layer` is the window server's level for the window, nil when it does
@@ -75,6 +87,11 @@ enum Rules {
         teamsIsActive: Bool, teamsIsHidden: Bool, secondsSinceLastQuiet: TimeInterval
     ) -> Bool {
         !teamsIsActive && !teamsIsHidden && secondsSinceLastQuiet >= quietRepeatGuard
+    }
+
+    /// Whether to check again after a check that Teams did not answer in full.
+    static func shouldRetry(unanswered: Bool, retriesSoFar: Int) -> Bool {
+        unanswered && retriesSoFar < maxRetries
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {

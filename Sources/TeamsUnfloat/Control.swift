@@ -36,8 +36,12 @@ enum Control {
 
     // MARK: Client
 
+    /// How long a command waits for the service's answer, in seconds: longer
+    /// than `status` can take while Teams is slow (`Rules.checkBudget`).
+    static let requestTimeout = 5
+
     /// The service's answer, or nil if no service is listening.
-    static func request(_ command: String, timeout: Int = 5) -> String? {
+    static func request(_ command: String, timeout: Int = requestTimeout) -> String? {
         guard var addr = address() else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
@@ -67,9 +71,29 @@ enum Control {
 
     // MARK: Server
 
+    enum AcceptAction: Equatable { case retry, backOff, stop }
+
+    /// What to do when `accept` fails with `code`: try again at once after an
+    /// interrupted call or a client that gave up; wait, then try again, when
+    /// out of descriptors or memory; otherwise the listening socket is broken,
+    /// and trying again would only spin.
+    static func afterAcceptError(_ code: Int32) -> AcceptAction {
+        switch code {
+        case EINTR, ECONNABORTED: return .retry
+        case EMFILE, ENFILE, ENOBUFS, ENOMEM: return .backOff
+        default: return .stop
+        }
+    }
+
+    /// How long to wait before accepting again when out of descriptors or
+    /// memory: long enough not to spin while they are freed, short enough that
+    /// `status` hardly notices.
+    static let acceptBackOff: UInt32 = 1
+
     /// Listens on a thread of its own. `handle` is called on that thread with
-    /// the command line and returns the answer.
-    static func serve(_ handle: @escaping (String) -> String) -> Bool {
+    /// the command line and returns the answer. `broken` is called, on that
+    /// thread, if the socket stops accepting connections.
+    static func serve(_ handle: @escaping (String) -> String, broken: @escaping (String) -> Void) -> Bool {
         guard var addr = address() else {
             Log.warn("control socket path too long: \(path)")
             return false
@@ -94,7 +118,22 @@ enum Control {
         let thread = Thread {
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { continue }
+                if client < 0 {
+                    let code = errno
+                    switch afterAcceptError(code) {
+                    case .retry: continue
+                    case .backOff:
+                        sleep(acceptBackOff)
+                        continue
+                    case .stop:
+                        broken(String(cString: strerror(code)))
+                        return
+                    }
+                }
+                // A client that gave up before the answer, as `status` does
+                // after its timeout, must not kill the service with SIGPIPE.
+                var on: Int32 = 1
+                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 var tv = timeval(tv_sec: 2, tv_usec: 0)
                 setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 

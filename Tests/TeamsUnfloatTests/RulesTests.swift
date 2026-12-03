@@ -97,6 +97,28 @@ struct RulesTests {
         #expect(Rules.shouldMinimizeQuietly(teamsIsActive: false, teamsIsHidden: false, secondsSinceLastQuiet: 2))
     }
 
+    @Test("a check Teams did not answer is tried again, so a floating window that appeared while Teams was busy is still minimized")
+    func retryUnanswered() {
+        #expect(Rules.shouldRetry(unanswered: true, retriesSoFar: 0))
+    }
+
+    @Test("a check Teams answered is not tried again: no timers without a reason")
+    func noRetryWhenAnswered() {
+        #expect(!Rules.shouldRetry(unanswered: false, retriesSoFar: 0))
+    }
+
+    @Test("a hung Teams is not asked forever: retries stop after a limit, until the next event")
+    func retriesStop() {
+        #expect(Rules.shouldRetry(unanswered: true, retriesSoFar: Rules.maxRetries - 1))
+        #expect(!Rules.shouldRetry(unanswered: true, retriesSoFar: Rules.maxRetries))
+    }
+
+    @Test("status answers before its client gives up, even after waiting for a check in progress, each at most its budget plus one call")
+    func statusWithinClientTimeout() {
+        let oneCheck = Rules.checkBudget + Double(Unfloater.messagingTimeout)
+        #expect(2 * oneCheck < Double(Control.requestTimeout))
+    }
+
     @Test("frames less than a point apart are the same window, since both sources report whole points")
     func sameFrame() {
         let a = CGRect(x: 1263, y: 868, width: 465, height: 249)

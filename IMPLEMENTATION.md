@@ -40,6 +40,7 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F26.** macOS posts the distributed notification `com.apple.accessibility.api`, with no details, to every process whenever the Accessibility list changes. When it arrives, `AXIsProcessTrusted` still gives the old answer; within half a second it gives the new one. A process that loses the permission while it runs does not get it back: switched on again, `AXIsProcessTrusted` stays false for that process (still after 9 minutes), while a new process gets true at once. *(observed on macOS 27.2)*
 - **F27.** A background app that is never active, as the service is, gets `com.apple.accessibility.api` when its observer asks for immediate delivery. *(observed on macOS 27.2)* Without that, AppKit holds back distributed notifications from an app that is not active. *(believed)*
 - **F28.** On macOS 27 the Accessibility list in System Settings → Privacy & Security is called **Device Control and Data Access**. The URL `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` still opens it. *(observed on macOS 27.2)*
+- **F31.** An Accessibility call into an app that does not answer waits for the messaging timeout, then fails with `kAXErrorCannotComplete`. `AXUIElementSetMessagingTimeout` on the system-wide element sets the timeout for every element the process asks; on any other element, for that one element only, not for others equal to it. *(documented, in `AXUIElement.h`)* The default is about 6 seconds. *(believed)*
 
 ### Homebrew
 
@@ -84,6 +85,7 @@ Everything runs on the main thread except the control socket's, which hands each
 - Events, and nothing else, start work: an `AXObserver` on Teams for `AXWindowCreated` and `AXFocusedWindowChanged`; on each new window `AXTitleChanged` **[F2]**; and `NSWorkspace` notifications for another Space, another active app, and an app launching or quitting.
 - Each event runs a check at once and again 0.3s and 1s later, replacing the checks of the event before **[F21]**. A check minimizes a floating window that is on screen **[F3]**; a new floating window is minimized at once **[F2]**, or, when it is found by its shape rather than its title, by the check 0.3s later **[F29]**.
 - A floating window is one with the English title, or with the subrole, level and size of F29. The level is the window server's, found by matching frames; its list is copied only for a window whose subrole matches **[F3, F29]**.
+- Every Accessibility call times out after 0.5s, set once on the system-wide element, and a check stops calling Teams after 1s **[F31]**. A check that Teams left unanswered, a notification Teams did not accept, or a minimize that failed is tried again 0.5s later, up to 10 times after one event. Teams is watched only once it has accepted both of the `AXObserver`'s notifications. `status` makes its calls within the same 1s, after waiting for any check in progress, so it answers before its client gives up after 5s, and says Teams is not responding when it is.
 - Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. Checks are skipped in between, when Teams' windows are hidden by teams-unfloat, not by you. Otherwise the window is minimized with the animation **[F5]**: always while Teams is active, since hiding Teams would take your focus **[F23]**.
 - While Teams is active, a floating window is minimized only by the checks after an event, giving Teams time to remove it itself when the meeting window is back in view **[F3, F30]**, and not while it has focus. "Teams is active" means it is the active app, not that a Teams window is on screen **[F24]**.
 
@@ -95,14 +97,14 @@ Everything runs on the main thread except the control socket's, which hands each
 
 1. If the control socket answers `ping`, another instance runs: exit 1.
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
-3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it.
+3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it. If the socket stops accepting connections, exit with 75 to be restarted: without it, `status` cannot reach the service, and a second one would not see it running.
 4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
 5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
 6. `NSApp.run()`.
 
 ### Control socket
 
-`confstr(_CS_DARWIN_USER_TEMP_DIR)` + `teams-unfloat.sock`, mode 0600 **[F11]**. One request per connection: the client writes a command and a newline, reads text to EOF. `ping` answers `pong`; `status` answers version, pid, uptime, binary path, permission, Teams' pid, the floating window's state and how many were minimized. Commands run from a shell go through the socket because they have the terminal's permission, not the service's **[F6]**.
+`confstr(_CS_DARWIN_USER_TEMP_DIR)` + `teams-unfloat.sock`, mode 0600 **[F11]**. One request per connection: the client writes a command and a newline, reads text to EOF. What the server does after each `accept` error is **specified by** `ServiceTests.swift`. Clients are written to with `SO_NOSIGPIPE`, so one that gave up before its answer cannot kill the service. `ping` answers `pong`; `status` answers version, pid, uptime, binary path, permission, Teams' pid, the floating window's state and how many were minimized. Commands run from a shell go through the socket because they have the terminal's permission, not the service's **[F6]**.
 
 ### launchd
 
@@ -146,6 +148,11 @@ Named on the type that owns them, with the reason:
 | The floating window's subrole, level, size | `AXSystemDialog`, 19, 465×249 | `Rules.floatingSubrole`, `floatingLayer`, `floatingSize` **[F29]** |
 | Permission check after its notification | 1s | `Daemon.permissionSettle` **[F26]** |
 | Permission check while waiting, without a notification | 60s | `Daemon.permissionFallback` |
+| Accessibility call timeout | 0.5s | `Unfloater.messagingTimeout` **[F31]** |
+| Calls into Teams per check, or per `status` | 1s | `Rules.checkBudget` **[F31]** |
+| Check again after Teams did not answer | 0.5s, up to 10 times | `Rules.retryDelay`, `Rules.maxRetries` **[F31]** |
+| A command's wait for the service's answer | 5s | `Control.requestTimeout` |
+| Accept again when out of descriptors or memory | 1s | `Control.acceptBackOff` |
 | Bootstrap retry | 200ms × 15 | `Service.bootstrap` **[F14]** |
 
 ## Verification

@@ -19,8 +19,20 @@ final class Unfloater {
     private var minimizingQuietly = false
     private var lastQuietMinimize = Date.distantPast
     private(set) var minimizedCount = 0
+    /// Checks run again since the latest event because Teams did not answer.
+    private var retries = 0
+
+    /// How long any Accessibility call waits for Teams, instead of the system's
+    /// default of several seconds [F31]. Every call runs on the main thread,
+    /// which also answers `status`, so a hung Teams would freeze both. A
+    /// responsive Teams answers in milliseconds; a check with a call that
+    /// times out is tried again (`Rules.retryDelay`).
+    static let messagingTimeout: Float = 0.5
 
     func start() {
+        // On the system-wide element, it applies to every element this process
+        // asks, Teams' windows included [F31].
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.messagingTimeout)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
                      NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -36,41 +48,65 @@ final class Unfloater {
     /// The floating window as `teams-unfloat status` describes it.
     var floatingState: String {
         guard let pid = teamsPID else { return "Teams is not running" }
-        let windows = floatingWindows(pid: pid)
-        guard !windows.isEmpty else { return "none" }
-        let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
-        if windows.contains(where: { !Self.isMinimized($0) && Self.isListed($0, in: onScreen) }) { return "showing" }
-        return "minimized or out of view"
+        let (state, unanswered) = Self.withBudget { () -> String in
+            let windows = floatingWindows(pid: pid)
+            guard !windows.isEmpty else { return "none" }
+            let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
+            if windows.contains(where: { !Self.isMinimized($0) && Self.isListed($0, in: onScreen) }) {
+                return "showing"
+            }
+            return "minimized or out of view"
+        }
+        return unanswered ? "unknown, Teams is not responding" : state
     }
 
     // MARK: Checks
 
     /// Checks now, then again, settled, after each of `Rules.settleDelays`.
-    private func event() {
-        check(settled: false)
+    /// `unanswered`: Teams did not answer the work the event already did.
+    private func event(unanswered: Bool = false) {
         settleChecks.forEach { $0.cancel() }
+        retries = 0
         settleChecks = Rules.settleDelays.map { delay in
-            let item = DispatchWorkItem { [weak self] in self?.check(settled: true) }
+            let item = DispatchWorkItem { [weak self] in self?.settledCheck() }
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
             return item
         }
+        let missed = check(settled: false)
+        retryIfNeeded(unanswered: unanswered || missed)
+    }
+
+    private func settledCheck() {
+        retryIfNeeded(unanswered: check(settled: true))
+    }
+
+    /// Checks again a little later if Teams did not answer [F31].
+    private func retryIfNeeded(unanswered: Bool) {
+        guard Rules.shouldRetry(unanswered: unanswered, retriesSoFar: retries) else { return }
+        retries += 1
+        let item = DispatchWorkItem { [weak self] in self?.settledCheck() }
+        settleChecks.append(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Rules.retryDelay, execute: item)
     }
 
     /// `settled`: one of the checks that follow an event, not the one at once.
-    private func check(settled: Bool) {
-        guard !minimizingQuietly else { return }
+    /// Whether Teams left any of it unanswered.
+    private func check(settled: Bool) -> Bool {
+        guard !minimizingQuietly else { return false }
         guard let app = Self.teams() else {
             stopObserving()
-            return
+            return false
         }
         let pid = app.processIdentifier
-        observe(pid: pid)
-        let windows = floatingWindows(pid: pid)
-        guard !windows.isEmpty else { return }
-        let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
-        for window in windows where Self.isListed(window, in: onScreen) {
-            minimize(window, pid: pid, settled: settled, known: true, via: settled ? "check" : "event")
-        }
+        return Self.withBudget {
+            observe(pid: pid)
+            let windows = floatingWindows(pid: pid)
+            guard !windows.isEmpty else { return }
+            let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
+            for window in windows where Self.isListed(window, in: onScreen) {
+                minimize(window, pid: pid, settled: settled, known: true, via: settled ? "check" : "event")
+            }
+        }.unanswered
     }
 
     /// `known`: already found to be the floating window by this check, so its
@@ -85,13 +121,14 @@ final class Unfloater {
         guard Rules.shouldMinimize(
             isMinimized: Self.isMinimized(window), teamsIsActive: app.isActive, isFocused: isFocused, settled: settled)
         else { return }
-        minimizedCount += 1
         guard Rules.shouldMinimizeQuietly(
             teamsIsActive: app.isActive, teamsIsHidden: app.isHidden,
             secondsSinceLastQuiet: Date().timeIntervalSince(lastQuietMinimize))
         else {
-            Self.setMinimized(window)
-            Log.info("minimized the floating window (\(source))")
+            if Self.setMinimized(window) {
+                minimizedCount += 1
+                Log.info("minimized the floating window (\(source))")
+            }
             return
         }
         // Hidden, Teams' windows are off screen, and a window minimized then
@@ -101,17 +138,26 @@ final class Unfloater {
         lastQuietMinimize = Date()
         app.hide()
         DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) { [weak self] in
-            Self.setMinimized(window)
+            let done = Self.setMinimized(window)
             DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) {
                 app.unhide()
-                self?.minimizingQuietly = false
-                Log.info("minimized the floating window quietly (\(source))")
+                guard let self else { return }
+                self.minimizingQuietly = false
+                if done {
+                    self.minimizedCount += 1
+                    Log.info("minimized the floating window quietly (\(source))")
+                } else {
+                    // Checked again once Teams answers.
+                    self.event(unanswered: true)
+                }
             }
         }
     }
 
     // MARK: Notifications
 
+    /// Watched only once Teams has accepted both notifications; until then each
+    /// check, retried while Teams does not answer, tries again [F31].
     private func observe(pid: pid_t) {
         guard pid != observedPID else { return }
         stopObserving()
@@ -119,11 +165,12 @@ final class Unfloater {
         guard AXObserverCreate(pid, Self.callback, &created) == .success, let new = created else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         let app = AXUIElementCreateApplication(pid)
-        guard AXObserverAddNotification(new, app, kAXWindowCreatedNotification as CFString, refcon) == .success
-        else { return }
         // The meeting window losing focus to another Teams window can bring the
         // floating window back without a new one.
-        AXObserverAddNotification(new, app, kAXFocusedWindowChangedNotification as CFString, refcon)
+        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
+            guard Self.answered(AXObserverAddNotification(new, app, name as CFString, refcon)) == .success
+            else { return }
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(new), .defaultMode)
         observer = new
         observedPID = pid
@@ -138,11 +185,13 @@ final class Unfloater {
         observedPID = 0
     }
 
-    /// A new window's title, which can come after it is created.
+    /// A new window's title, which can come after it is created. If Teams does
+    /// not answer, the checks retried after the event find the window by its
+    /// title or shape instead [F31].
     private func watch(_ window: AXUIElement) {
         guard let observer else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        AXObserverAddNotification(observer, window, kAXTitleChangedNotification as CFString, refcon)
+        Self.answered(AXObserverAddNotification(observer, window, kAXTitleChangedNotification as CFString, refcon))
     }
 
     private static let callback: AXObserverCallback = { _, element, notification, refcon in
@@ -156,12 +205,14 @@ final class Unfloater {
         AXUIElementGetPid(element, &pid)
         switch name {
         case kAXWindowCreatedNotification:
-            watch(element)
-            minimize(element, pid: pid, settled: false, via: "new window")
-            event()
+            let (_, unanswered) = Self.withBudget {
+                watch(element)
+                minimize(element, pid: pid, settled: false, via: "new window")
+            }
+            event(unanswered: unanswered)
         case kAXTitleChangedNotification:
-            minimize(element, pid: pid, settled: false, via: "title")
-            event()
+            let (_, unanswered) = Self.withBudget { minimize(element, pid: pid, settled: false, via: "title") }
+            event(unanswered: unanswered)
         case kAXFocusedWindowChangedNotification:
             event()
         default:
@@ -175,9 +226,42 @@ final class Unfloater {
         NSRunningApplication.runningApplications(withBundleIdentifier: Rules.teamsBundleID).first
     }
 
+    // MARK: Calls into Teams, within a budget
+
+    /// Set by `withBudget`, on the main thread, where every call into Teams is made.
+    private static var deadline = Date.distantFuture
+    private static var unanswered = false
+
+    /// Runs `work`, whose calls into Teams stop being made once
+    /// `Rules.checkBudget` has passed, and says whether Teams left any call
+    /// unanswered, timed out or not made [F31].
+    @discardableResult
+    private static func withBudget<T>(_ work: () -> T) -> (T, unanswered: Bool) {
+        deadline = Date().addingTimeInterval(Rules.checkBudget)
+        unanswered = false
+        defer { deadline = .distantFuture }
+        let result = work()
+        return (result, unanswered)
+    }
+
+    /// Notes a call Teams did not answer in time.
+    @discardableResult
+    private static func answered(_ error: AXError) -> AXError {
+        if error == .cannotComplete { unanswered = true }
+        return error
+    }
+
+    /// Whether there is time left for another call.
+    private static var inBudget: Bool {
+        if Date() < deadline { return true }
+        unanswered = true
+        return false
+    }
+
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        guard inBudget else { return nil }
         var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        return answered(AXUIElementCopyAttributeValue(element, name as CFString, &value)) == .success ? value : nil
     }
 
     private static func title(_ window: AXUIElement) -> String? {
@@ -188,8 +272,11 @@ final class Unfloater {
         (attribute(window, kAXMinimizedAttribute) as? Bool) == true
     }
 
-    private static func setMinimized(_ window: AXUIElement) {
-        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+    /// Whether Teams minimized it.
+    private static func setMinimized(_ window: AXUIElement) -> Bool {
+        guard inBudget else { return false }
+        return answered(AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue))
+            == .success
     }
 
     private static func frame(of window: AXUIElement) -> CGRect? {

@@ -1,5 +1,6 @@
 // The launchd side: the agent's file and reading launchctl's answer.
 
+import Darwin
 import Testing
 @testable import teams_unfloat
 
@@ -111,5 +112,23 @@ struct PermissionTests {
     @Test("the restart is an exit launchd restarts after: not 0")
     func restartCode() {
         #expect(Daemon.restartExitCode != 0)
+    }
+}
+
+@Suite("Control socket")
+struct ControlTests {
+    @Test("accept interrupted, or a client that gave up: accept again at once", arguments: [EINTR, ECONNABORTED])
+    func retry(code: Int32) {
+        #expect(Control.afterAcceptError(code) == .retry)
+    }
+
+    @Test("out of descriptors or memory: wait, then accept again, rather than spin", arguments: [EMFILE, ENFILE, ENOBUFS, ENOMEM])
+    func backOff(code: Int32) {
+        #expect(Control.afterAcceptError(code) == .backOff)
+    }
+
+    @Test("a broken listening socket: stop, since accepting again would spin at full CPU", arguments: [EBADF, EINVAL, ENOTSOCK])
+    func stop(code: Int32) {
+        #expect(Control.afterAcceptError(code) == .stop)
     }
 }

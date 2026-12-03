@@ -70,7 +70,16 @@ final class Daemon {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
 
-        guard Control.serve({ [weak self] in self?.answer($0) ?? "" }) else {
+        // Without the socket, `status` cannot reach this service and a second
+        // one would not see it running, so a broken socket means a restart.
+        let served = Control.serve({ [weak self] in self?.answer($0) ?? "" }) { reason in
+            DispatchQueue.main.async {
+                Log.warn("control socket stopped accepting (\(reason)); restarting")
+                Control.removeSocket()
+                exit(Self.restartExitCode)
+            }
+        }
+        guard served else {
             fputs("teams-unfloat: cannot open the control socket at \(Control.path)\n", stderr)
             exit(1)
         }
