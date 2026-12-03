@@ -41,6 +41,7 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F27.** A background app that is never active, as the service is, gets `com.apple.accessibility.api` when its observer asks for immediate delivery. *(observed on macOS 27.2)* Without that, AppKit holds back distributed notifications from an app that is not active. *(believed)*
 - **F28.** On macOS 27 the Accessibility list in System Settings → Privacy & Security is called **Device Control and Data Access**. The URL `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` still opens it. *(observed on macOS 27.2)*
 - **F31.** An Accessibility call into an app that does not answer waits for the messaging timeout, then fails with `kAXErrorCannotComplete`. `AXUIElementSetMessagingTimeout` on the system-wide element sets the timeout for every element the process asks; on any other element, for that one element only, not for others equal to it. *(documented, in `AXUIElement.h`)* The default is about 6 seconds. *(believed)*
+- **F32.** Writing to a socket whose peer has closed raises `SIGPIPE`, which kills the process, unless `SIGPIPE` is ignored or the socket has `SO_NOSIGPIPE`. *(documented)* Setting `SO_NOSIGPIPE` on an accepted socket fails when the client has already closed it, so the write that follows still raises `SIGPIPE`. *(observed on macOS 27.2)*
 
 ### Homebrew
 
@@ -97,14 +98,14 @@ Everything runs on the main thread except the control socket's, which hands each
 
 1. If the control socket answers `ping`, another instance runs: exit 1.
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
-3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it. If the socket stops accepting connections, exit with 75 to be restarted: without it, `status` cannot reach the service, and a second one would not see it running.
+3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it; `SIGPIPE` is ignored, so a client that hangs up before its answer cannot kill the service **[F32]**. If the socket stops accepting connections, exit with 75 to be restarted: without it, `status` cannot reach the service, and a second one would not see it running.
 4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
 5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
 6. `NSApp.run()`.
 
 ### Control socket
 
-`confstr(_CS_DARWIN_USER_TEMP_DIR)` + `teams-unfloat.sock`, mode 0600 **[F11]**. One request per connection: the client writes a command and a newline, reads text to EOF. What the server does after each `accept` error is **specified by** `ServiceTests.swift`. Clients are written to with `SO_NOSIGPIPE`, so one that gave up before its answer cannot kill the service. `ping` answers `pong`; `status` answers version, pid, uptime, binary path, permission, Teams' pid, the floating window's state and how many were minimized. Commands run from a shell go through the socket because they have the terminal's permission, not the service's **[F6]**.
+`confstr(_CS_DARWIN_USER_TEMP_DIR)` + `teams-unfloat.sock`, mode 0600 **[F11]**. One request per connection: the client writes a command and a newline, reads text to EOF. What the server does after each `accept` error is **specified by** `ServiceTests.swift`. `ping` answers `pong`; `status` answers version, pid, uptime, binary path, permission, Teams' pid, the floating window's state and how many were minimized. Commands run from a shell go through the socket because they have the terminal's permission, not the service's **[F6]**.
 
 ### launchd
 

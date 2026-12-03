@@ -157,6 +157,11 @@ final class Daemon {
     }
 
     private func handleSignals() {
+        // A control client that hangs up before its answer would otherwise
+        // kill the service when the answer is written. Ignored for the whole
+        // process, since the socket's own option cannot be set once the client
+        // is gone [F32].
+        signal(SIGPIPE, SIG_IGN)
         for (sig, name) in [(SIGTERM, "SIGTERM"), (SIGINT, "SIGINT")] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)

@@ -130,10 +130,6 @@ enum Control {
                         return
                     }
                 }
-                // A client that gave up before the answer, as `status` does
-                // after its timeout, must not kill the service with SIGPIPE.
-                var on: Int32 = 1
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 var tv = timeval(tv_sec: 2, tv_usec: 0)
                 setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
