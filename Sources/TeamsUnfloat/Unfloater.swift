@@ -60,7 +60,7 @@ final class Unfloater {
     private func check(settled: Bool) {
         guard !minimizingQuietly else { return }
         guard let app = Self.teams() else {
-            observedPID = 0
+            stopObserving()
             return
         }
         let pid = app.processIdentifier
@@ -69,17 +69,21 @@ final class Unfloater {
         guard !windows.isEmpty else { return }
         let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
         for window in windows where Self.isListed(window, in: onScreen) {
-            minimize(window, pid: pid, settled: settled, via: settled ? "check" : "event")
+            minimize(window, pid: pid, settled: settled, known: true, via: settled ? "check" : "event")
         }
     }
 
-    private func minimize(_ window: AXUIElement, pid: pid_t, settled: Bool, via source: String) {
+    /// `known`: already found to be the floating window by this check, so its
+    /// shape is not matched again.
+    private func minimize(_ window: AXUIElement, pid: pid_t, settled: Bool, known: Bool = false, via source: String) {
         guard !minimizingQuietly,
-              isFloatingWindow(window, pid: pid),
-              let app = NSRunningApplication(processIdentifier: pid),
-              Rules.shouldMinimize(
-                isMinimized: Self.isMinimized(window), teamsIsActive: app.isActive,
-                isFocused: focusedWindow(pid: pid).map { CFEqual($0, window) } ?? false, settled: settled)
+              known || isFloatingWindow(window, pid: pid),
+              let app = NSRunningApplication(processIdentifier: pid)
+        else { return }
+        // Focus matters only while Teams is active, so it is asked for only then.
+        let isFocused = app.isActive && (focusedWindow(pid: pid).map { CFEqual($0, window) } ?? false)
+        guard Rules.shouldMinimize(
+            isMinimized: Self.isMinimized(window), teamsIsActive: app.isActive, isFocused: isFocused, settled: settled)
         else { return }
         minimizedCount += 1
         guard Rules.shouldMinimizeQuietly(
@@ -110,10 +114,7 @@ final class Unfloater {
 
     private func observe(pid: pid_t) {
         guard pid != observedPID else { return }
-        if let old = observer {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode)
-            observer = nil
-        }
+        stopObserving()
         var created: AXObserver?
         guard AXObserverCreate(pid, Self.callback, &created) == .success, let new = created else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
@@ -127,6 +128,14 @@ final class Unfloater {
         observer = new
         observedPID = pid
         Log.info("watching Teams, pid \(pid)")
+    }
+
+    private func stopObserving() {
+        if let old = observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode)
+            observer = nil
+        }
+        observedPID = 0
     }
 
     /// A new window's title, which can come after it is created.
