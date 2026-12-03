@@ -80,3 +80,26 @@ struct DurationTests {
         #expect(Daemon.duration(seconds) == text)
     }
 }
+
+@Suite("Permission")
+struct PermissionTests {
+    @Test("granted while waiting: start watching Teams")
+    func granted() {
+        #expect(Daemon.afterPermissionChange(running: false, trusted: true) == .start)
+    }
+
+    @Test("taken away while running: exit to be restarted, since this process would not see it given back")
+    func takenAway() {
+        #expect(Daemon.afterPermissionChange(running: true, trusted: false) == .restart)
+    }
+
+    @Test("a change to another app's entry: nothing to do", arguments: [true, false])
+    func unchanged(running: Bool) {
+        #expect(Daemon.afterPermissionChange(running: running, trusted: running) == .none)
+    }
+
+    @Test("the restart is an exit launchd restarts after: not 0")
+    func restartCode() {
+        #expect(Daemon.restartExitCode != 0)
+    }
+}

@@ -35,6 +35,9 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F12.** `log stream` shows `notice` and above by default; `info` and `debug` messages are hidden. *(documented)*
 - **F13.** An Accessibility entry for a path stays switched on when a binary signed with another certificate replaces the one at that path, but does not apply to it: `AXIsProcessTrusted` stays false until the entry is removed with **−** and the binary added again. `tccutil reset Accessibility` takes only bundle IDs, so it cannot remove a bare binary's entry. *(observed)*
 - **F14.** `launchctl bootstrap` straight after `bootout` of the same label can fail transiently with an I/O error. *(believed)*
+- **F26.** macOS posts the distributed notification `com.apple.accessibility.api`, with no details, to every process whenever the Accessibility list changes. When it arrives, `AXIsProcessTrusted` still gives the old answer; within half a second it gives the new one. A process that loses the permission while it runs does not get it back: switched on again, `AXIsProcessTrusted` stays false for that process (still after 9 minutes), while a new process gets true at once. *(observed on macOS 27.2)*
+- **F27.** A background app that is never active, as the service is, gets `com.apple.accessibility.api` when its observer asks for immediate delivery. *(observed on macOS 27.2)* Without that, AppKit holds back distributed notifications from an app that is not active. *(believed)*
+- **F28.** On macOS 27 the Accessibility list in System Settings → Privacy & Security is called **Device Control and Data Access**. The URL `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` still opens it. *(observed on macOS 27.2)*
 
 ### Homebrew
 
@@ -90,8 +93,9 @@ Everything runs on the main thread except the control socket's, which hands each
 1. If the control socket answers `ping`, another instance runs: exit 1.
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
 3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it.
-4. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings, and poll every 5 seconds **[F6]**.
-5. `NSApp.run()`.
+4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
+5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, exit with 75 so that launchd starts a fresh process, which waits for it again. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
+6. `NSApp.run()`.
 
 ### Control socket
 
@@ -136,7 +140,8 @@ Named on the type that owns them, with the reason:
 | Steps of a quiet minimize | 50ms | `Rules.hideSettle` **[F22]** |
 | No second quiet minimize within | 2s | `Rules.quietRepeatGuard` **[F20]** |
 | Frame tolerance | 1pt | `Rules.frameTolerance` |
-| Permission poll | 5s | `Daemon.permissionInterval` |
+| Permission check after its notification | 1s | `Daemon.permissionSettle` **[F26]** |
+| Permission check while waiting, without a notification | 60s | `Daemon.permissionFallback` |
 | Bootstrap retry | 200ms × 15 | `Service.bootstrap` **[F14]** |
 
 ## Verification
@@ -152,3 +157,4 @@ A change is done when `swift test` passes and these do, on a real desktop during
 - [ ] `teams-unfloat status` shows the floating window's state and the count.
 - [ ] Outside calls, and in a call while nothing changes, `top -pid <pid> -stats cpu,idlew` shows about 0% CPU and no idle wakeups.
 - [ ] After `teams-unfloat stop` and logging out and in, the service is not running.
+- [ ] Switching teams-unfloat off in the Accessibility list restarts the service (`teams-unfloat logs`); switching it on again starts it within about a second.

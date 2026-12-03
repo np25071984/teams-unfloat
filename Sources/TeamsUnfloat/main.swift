@@ -104,7 +104,7 @@ func awaitService() -> Never {
 
                     teams-unfloat needs Accessibility permission. In the window that opens, turn on \
                     "teams-unfloat" (or add \(binary) with +). It starts by itself \
-                    within \(Int(Daemon.permissionInterval)) seconds of being allowed.
+                    a moment after it is allowed.
                     """)
                 _ = Service.run("/usr/bin/open", [
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",

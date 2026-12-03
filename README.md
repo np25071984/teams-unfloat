@@ -32,11 +32,11 @@ curl -fsSL https://raw.githubusercontent.com/np25071984/teams-unfloat/main/insta
 
 This downloads the latest release, checks its checksum and signature, installs `~/.local/bin/teams-unfloat` and starts the service. From then on it starts at every login, and launchd restarts it if it crashes.
 
-On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service checks every 5 seconds and starts by itself once allowed.
+On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings: **Privacy & Security → Accessibility**, called **Device Control and Data Access** on macOS 27. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service starts by itself a moment after it is allowed. If you switch it off while the service runs, the service restarts and waits for it again.
 
 **Upgrade** by running the same command again. The service restarts on the new version and keeps its permission.
 
-**Remove** it with `teams-unfloat uninstall`, which stops the service and removes the binary, its launchd file and its log. Remove **teams-unfloat** from the Accessibility list by hand.
+**Remove** it with `teams-unfloat uninstall`, which stops the service and removes the binary, its launchd file and its log. Remove **teams-unfloat** from the Accessibility (Device Control and Data Access) list by hand.
 
 To install a particular release, or somewhere other than `~/.local`, set `TEAMS_UNFLOAT_VERSION=v0.0.1` or `TEAMS_UNFLOAT_PREFIX=/opt/teams-unfloat` for `sh`, after the `|`. Keep the prefix the same from then on: macOS ties the permission to the binary's path.
 

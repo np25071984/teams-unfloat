@@ -138,7 +138,7 @@ enum Service {
             }
         }
         for path in removed { print("removed \(path)") }
-        print("Remove \"teams-unfloat\" from System Settings → Privacy & Security → Accessibility by hand.")
+        print("Remove \"teams-unfloat\" from System Settings → Privacy & Security → Accessibility, or Device Control and Data Access on macOS 27, by hand.")
         return 0
     }
 
