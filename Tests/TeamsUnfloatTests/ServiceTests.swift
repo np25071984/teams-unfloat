@@ -98,6 +98,16 @@ struct PermissionTests {
         #expect(Daemon.afterPermissionChange(running: running, trusted: running) == .none)
     }
 
+    @Test("asks for the permission, showing the system's dialog, on a first start")
+    func promptsFirstTime() {
+        #expect(Daemon.shouldPromptForPermission(takenAwayBefore: false))
+    }
+
+    @Test("not after the permission was taken away: switched off on purpose, the dialog must not come back")
+    func noPromptAfterTakenAway() {
+        #expect(!Daemon.shouldPromptForPermission(takenAwayBefore: true))
+    }
+
     @Test("the restart is an exit launchd restarts after: not 0")
     func restartCode() {
         #expect(Daemon.restartExitCode != 0)

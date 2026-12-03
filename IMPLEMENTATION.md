@@ -97,7 +97,7 @@ Everything runs on the main thread except the control socket's, which hands each
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
 3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it.
 4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
-5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
+5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
 6. `NSApp.run()`.
 
 ### Control socket

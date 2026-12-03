@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/np25071984/teams-unfloat/main/insta
 
 This downloads the latest release, checks its checksum and signature, installs `~/.local/bin/teams-unfloat` and starts the service. From then on it starts at every login, and launchd restarts it if it crashes.
 
-On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings: **Privacy & Security → Accessibility**, called **Device Control and Data Access** on macOS 27. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service starts by itself a moment after it is allowed. If you switch it off while the service runs, the service restarts and waits for it again.
+On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings: **Privacy & Security → Accessibility**, called **Device Control and Data Access** on macOS 27. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service starts by itself a moment after it is allowed. If you switch it off while the service runs, the service restarts and waits, without asking again, until you switch it back on.
 
 **Upgrade** by running the same command again. The service restarts on the new version and keeps its permission.
 
@@ -51,7 +51,7 @@ brew install teams-unfloat
 brew services start teams-unfloat
 ```
 
-Homebrew loads formulae from a tap only once you trust it, hence `brew trust`. Then turn on **teams-unfloat** in Accessibility; if it is not listed, add `$(brew --prefix)/var/teams-unfloat/teams-unfloat`, which is the copy the service runs. Upgrade with `brew upgrade teams-unfloat && brew services restart teams-unfloat`; the permission is kept. Remove with `brew services stop teams-unfloat && brew uninstall teams-unfloat && rm -rf $(brew --prefix)/var/teams-unfloat`.
+Homebrew loads formulae from a tap only once you trust it, hence `brew trust`. Then turn on **teams-unfloat** in Accessibility, called Device Control and Data Access on macOS 27; if it is not listed, add `$(brew --prefix)/var/teams-unfloat/teams-unfloat`, which is the copy the service runs. Upgrade with `brew upgrade teams-unfloat && brew services restart teams-unfloat`; the permission is kept. Remove with `brew services stop teams-unfloat && brew uninstall teams-unfloat && rm -rf $(brew --prefix)/var/teams-unfloat`.
 
 Use either Homebrew or the installer, not both. To switch from the installer, run `teams-unfloat uninstall` first.
 
