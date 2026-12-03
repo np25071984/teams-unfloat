@@ -18,7 +18,7 @@ To skip the animation, teams-unfloat hides Teams for about a tenth of a second, 
 
 ## Is it for you?
 
-teams-unfloat is a small open-source background service, with no app, Dock icon or menu bar. It works with the current Teams for macOS in English, and needs one permission, Accessibility.
+teams-unfloat is a small open-source background service, with no app, Dock icon or menu bar. It works with the current Teams for macOS, and needs one permission, Accessibility. It has been tried with Teams in English; in another language it finds the floating window by its shape, which has not been tried yet.
 
 It may not be what you want if you'd rather keep the floating window and just move it out of the way: Teams lets you drag it anywhere, and that's enough for some people.
 
