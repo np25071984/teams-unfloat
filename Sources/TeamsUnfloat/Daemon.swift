@@ -5,8 +5,9 @@
 // Accessibility: macOS gives the permission to whatever process launched the
 // service. Started by launchd, that is this binary, identified by its path and
 // signature [F6, F7]. Without the permission nothing works, so the service
-// asks once, which adds it to the list in System Settings, then checks every
-// few seconds and starts the moment it is allowed.
+// asks once, which adds it to the list in System Settings, and starts the
+// moment it is allowed. If the permission is taken away while it runs, it
+// exits, and launchd starts a fresh process that waits for it again [F26].
 
 import AppKit
 
@@ -14,13 +15,51 @@ final class Daemon {
     private let unfloater = Unfloater()
     private var running = false
     private var permissionTimer: Timer?
+    private var permissionCheck: DispatchWorkItem?
+    private var permissionObserver: PermissionObserver?
     private var signals: [DispatchSourceSignal] = []
     private let launched = Date()
 
-    /// No notification says the permission was granted, so it is polled; 5
-    /// seconds is soon enough after flipping the switch, and rare enough to cost
-    /// nothing.
-    static let permissionInterval: TimeInterval = 5
+    /// Posted to every process when the Accessibility list changes [F26].
+    static let permissionChanged = Notification.Name("com.apple.accessibility.api")
+
+    /// When the notification arrives, `AXIsProcessTrusted` still gives the old
+    /// answer; within half a second it gives the new one [F26]. Twice that, to
+    /// be safe.
+    static let permissionSettle: TimeInterval = 1
+
+    /// While waiting for the permission, also checked this often, in case the
+    /// notification does not come. Rare enough to cost nothing.
+    static let permissionFallback: TimeInterval = 60
+
+    /// Any exit but 0 makes launchd start the service again; 75 is
+    /// `EX_TEMPFAIL`, "try again later".
+    static let restartExitCode: Int32 = 75
+
+    /// Left by a service that exits because the permission was taken away, and
+    /// removed once it is granted again, so the services launchd starts in
+    /// between wait without asking: switched off on purpose, it should not
+    /// bring the permission dialog back.
+    static var permissionTakenMarker: String {
+        (Control.directory as NSString).appendingPathComponent("teams-unfloat.permission-taken")
+    }
+
+    /// Whether to ask for the permission, which shows the system's dialog: only
+    /// when it has not been taken away from an earlier run.
+    static func shouldPromptForPermission(takenAwayBefore: Bool) -> Bool { !takenAwayBefore }
+
+    enum PermissionAction: Equatable { case start, restart, none }
+
+    /// What to do once the Accessibility list has changed: start when the
+    /// permission arrives; when it is taken away, exit to be started afresh,
+    /// since this process would not see it given back [F26].
+    static func afterPermissionChange(running: Bool, trusted: Bool) -> PermissionAction {
+        switch (running, trusted) {
+        case (false, true): return .start
+        case (true, false): return .restart
+        default: return .none
+        }
+    }
 
     func run() -> Never {
         if Control.request("ping", timeout: 1) != nil {
@@ -36,15 +75,23 @@ final class Daemon {
             exit(1)
         }
         handleSignals()
+        // AppKit holds back distributed notifications from an app that is not
+        // active, and this one never is, so they are asked for at once [F27].
+        permissionObserver = PermissionObserver { [weak self] in self?.permissionDidChange() }
         Log.info("teams-unfloat \(version) started, pid \(getpid())")
 
         if AXIsProcessTrusted() {
             start()
         } else {
-            Log.warn("no Accessibility permission yet; checking every \(Int(Self.permissionInterval))s")
-            // Adds teams-unfloat to the list in System Settings, so there is a switch to flip.
-            _ = AXIsProcessTrustedWithOptions(
-                [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            let takenAway = FileManager.default.fileExists(atPath: Self.permissionTakenMarker)
+            if Self.shouldPromptForPermission(takenAwayBefore: takenAway) {
+                Log.warn("no Accessibility permission yet; waiting for it")
+                // Adds teams-unfloat to the list in System Settings, so there is a switch to flip.
+                _ = AXIsProcessTrustedWithOptions(
+                    [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            } else {
+                Log.warn("Accessibility permission was switched off; waiting for it to be switched on")
+            }
             waitForPermission()
         }
 
@@ -55,6 +102,7 @@ final class Daemon {
     private func start() {
         guard !running else { return }
         running = true
+        try? FileManager.default.removeItem(atPath: Self.permissionTakenMarker)
         permissionTimer?.invalidate()
         permissionTimer = nil
         unfloater.start()
@@ -64,11 +112,38 @@ final class Daemon {
     private func waitForPermission() {
         guard permissionTimer == nil else { return }
         permissionTimer = Timer.scheduledTimer(
-            withTimeInterval: Self.permissionInterval, repeats: true
-        ) { [weak self] _ in
-            guard AXIsProcessTrusted() else { return }
+            withTimeInterval: Self.permissionFallback, repeats: true
+        ) { [weak self] _ in self?.checkPermission() }
+    }
+
+    private func permissionDidChange() {
+        permissionCheck?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.checkPermission() }
+        permissionCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionSettle, execute: item)
+    }
+
+    /// `confirming`: the second reading before a restart, which exits only if
+    /// it agrees with the first, so that one wrong answer after a change to
+    /// another app's entry does not restart the service.
+    private func checkPermission(confirming: Bool = false) {
+        switch Self.afterPermissionChange(running: running, trusted: AXIsProcessTrusted()) {
+        case .start:
             Log.info("Accessibility permission granted")
-            self?.start()
+            start()
+        case .restart:
+            guard confirming else {
+                let item = DispatchWorkItem { [weak self] in self?.checkPermission(confirming: true) }
+                permissionCheck = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionSettle, execute: item)
+                return
+            }
+            Log.warn("Accessibility permission taken away; restarting to wait for it")
+            FileManager.default.createFile(atPath: Self.permissionTakenMarker, contents: nil)
+            Control.removeSocket()
+            exit(Self.restartExitCode)
+        case .none:
+            break
         }
     }
 
@@ -105,7 +180,7 @@ final class Daemon {
             "pid:             \(getpid())",
             "uptime:          \(Self.duration(up))",
             "binary:          \(CommandLine.executable)",
-            "accessibility:   \(AXIsProcessTrusted() ? "allowed" : "NOT ALLOWED (System Settings → Privacy & Security → Accessibility)")",
+            "accessibility:   \(AXIsProcessTrusted() ? "allowed" : "NOT ALLOWED (System Settings → Privacy & Security → Accessibility, or Device Control and Data Access on macOS 27)")",
             "teams:           \(teams)",
             "floating window: \(running ? unfloater.floatingState : "waiting for Accessibility permission")",
             "minimized:       \(unfloater.minimizedCount) since start",
@@ -118,4 +193,20 @@ final class Daemon {
         if seconds < 86400 { return "\(seconds / 3600)h \(seconds % 3600 / 60)m" }
         return "\(seconds / 86400)d \(seconds % 86400 / 3600)h"
     }
+}
+
+/// Hears `com.apple.accessibility.api`. The selector form, unlike the block
+/// form, can ask for immediate delivery [F27].
+private final class PermissionObserver: NSObject {
+    private let changed: () -> Void
+
+    init(_ changed: @escaping () -> Void) {
+        self.changed = changed
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(notified), name: Daemon.permissionChanged, object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func notified(_ notification: Notification) { changed() }
 }

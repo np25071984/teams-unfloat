@@ -43,7 +43,8 @@ final class Unfloater {
         let windows = floatingWindows(pid: pid)
         guard !windows.isEmpty else { return "none" }
         if windows.contains(where: keeper.isKept) { return "kept: you restored it from the Dock" }
-        if windows.contains(where: { !Self.isMinimized($0) && isOnScreen($0, pid: pid) }) { return "showing" }
+        let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
+        if windows.contains(where: { !Self.isMinimized($0) && Self.isListed($0, in: onScreen) }) { return "showing" }
         return "minimized or out of view"
     }
 
@@ -75,23 +76,25 @@ final class Unfloater {
             watched.removeAll()
             return
         }
-        if Rules.isBackAtTeams(teamsIsActive: app.isActive, focusedWindowTitle: focusedWindowTitle(pid: pid)),
+        let focusedIsFloating = focusedWindow(pid: pid).map { focused in windows.contains(focused) } ?? false
+        if Rules.isBackAtTeams(teamsIsActive: app.isActive, focusedIsFloating: focusedIsFloating),
            keeper.backAtTeams() {
             Log.info("back at Teams; the floating window is minimized again next time")
         }
+        let onScreen = Self.serverWindows(pid: pid, onScreenOnly: true)
         for window in windows {
             if !watched.contains(window) {
                 watch(window)
                 watched.append(window)
             }
-            if isOnScreen(window, pid: pid) { minimize(window, pid: pid, via: "check") }
+            if Self.isListed(window, in: onScreen) { minimize(window, pid: pid, via: "check") }
         }
         watched.removeAll { !windows.contains($0) }
     }
 
     private func minimize(_ window: AXUIElement, pid: pid_t, via source: String) {
         guard !minimizingQuietly,
-              Rules.isFloatingWindow(title: Self.title(window)),
+              isFloatingWindow(window, pid: pid),
               let app = NSRunningApplication(processIdentifier: pid),
               Rules.shouldMinimize(
                 isMinimized: Self.isMinimized(window), isKept: keeper.isKept(window),
@@ -175,7 +178,10 @@ final class Unfloater {
             event()
         case kAXFocusedWindowChangedNotification:
             event()
-        case kAXWindowDeminiaturizedNotification where Rules.isFloatingWindow(title: Self.title(element)):
+        // A window found by its shape may not be at its level in the window
+        // server's list yet as it comes back from the Dock, so one already
+        // known to be the floating window counts as it [F29].
+        case kAXWindowDeminiaturizedNotification where watched.contains(element) || isFloatingWindow(element, pid: pid):
             keeper.restoredFromDock(element)
             Log.info("keeping the floating window: restored from the Dock")
         case kAXWindowMiniaturizedNotification:
@@ -219,31 +225,65 @@ final class Unfloater {
         return CGRect(origin: origin, size: size)
     }
 
-    private func focusedWindowTitle(pid: pid_t) -> String? {
-        guard let window = Self.attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute) else { return nil }
-        return Self.title(window as! AXUIElement)
+    private func focusedWindow(pid: pid_t) -> AXUIElement? {
+        guard let window = Self.attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+              CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return (window as! AXUIElement)
     }
 
     private func floatingWindows(pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         let windows = Self.attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        return windows.filter { Rules.isFloatingWindow(title: Self.title($0)) }
-    }
-
-    /// Frames of Teams' windows on the current Space, from the window server:
-    /// only it knows whether the floating window is showing [F3].
-    private func onScreenFrames(pid: pid_t) -> [CGRect] {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return list.compactMap { info in
-            guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
-                  let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
-            return CGRect(dictionaryRepresentation: bounds)
+        var server: [ServerWindow]?
+        return windows.filter { window in
+            Self.isFloatingWindow(window) {
+                if server == nil { server = Self.serverWindows(pid: pid, onScreenOnly: false) }
+                return server!
+            }
         }
     }
 
-    private func isOnScreen(_ window: AXUIElement, pid: pid_t) -> Bool {
-        guard let target = Self.frame(of: window) else { return false }
-        return onScreenFrames(pid: pid).contains { Rules.sameFrame($0, target) }
+    private func isFloatingWindow(_ window: AXUIElement, pid: pid_t) -> Bool {
+        Self.isFloatingWindow(window) { Self.serverWindows(pid: pid, onScreenOnly: false) }
+    }
+
+    /// By its title, or by its subrole, size and level [F1, F29]. The level is
+    /// the window server's, found by matching the frame, as titles there need
+    /// Screen Recording permission [F3]. Its list is asked for only when the
+    /// subrole already matches, as no other Teams window's does.
+    private static func isFloatingWindow(_ window: AXUIElement, server: () -> [ServerWindow]) -> Bool {
+        let title = title(window)
+        if Rules.isFloatingWindow(title: title) { return true }
+        let subrole = attribute(window, kAXSubroleAttribute) as? String
+        guard subrole == Rules.floatingSubrole, let frame = frame(of: window) else { return false }
+        // Another of Teams' windows can share the frame at another level, so
+        // the floating level counts if any window with this frame has it.
+        let sameFrame = server().filter { Rules.sameFrame($0.frame, frame) }
+        let layer = sameFrame.contains { $0.layer == Rules.floatingLayer } ? Rules.floatingLayer : sameFrame.first?.layer
+        return Rules.isFloatingWindow(title: title, subrole: subrole, size: frame.size, layer: layer)
+    }
+
+    struct ServerWindow {
+        var frame: CGRect
+        var layer: Int
+    }
+
+    /// Teams' windows as the window server lists them: all of them, or only
+    /// those on screen on the current Space, the only way to tell whether the
+    /// floating window is showing [F3].
+    private static func serverWindows(pid: pid_t, onScreenOnly: Bool) -> [ServerWindow] {
+        let options: CGWindowListOption = onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return ServerWindow(frame: frame, layer: info[kCGWindowLayer as String] as? Int ?? 0)
+        }
+    }
+
+    private static func isListed(_ window: AXUIElement, in server: [ServerWindow]) -> Bool {
+        guard let target = frame(of: window) else { return false }
+        return server.contains { Rules.sameFrame($0.frame, target) }
     }
 }

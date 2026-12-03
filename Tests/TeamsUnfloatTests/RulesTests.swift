@@ -27,6 +27,30 @@ struct RulesTests {
         #expect(!Rules.isFloatingWindow(title: nil))
     }
 
+    @Test("in any language, the floating window is recognised by its subrole, level and size together", arguments: [
+        "Kompaktansicht der Besprechung | Weekly sync", "Vue compacte de la réunion", nil,
+    ])
+    func floatingInAnyLanguage(title: String?) {
+        #expect(Rules.isFloatingWindow(
+            title: title, subrole: "AXSystemDialog", size: CGSize(width: 465, height: 249), layer: 19))
+    }
+
+    @Test("a Teams window that shares only some of them, such as a notification not yet seen, is left alone", arguments: [
+        ("AXStandardWindow", CGSize(width: 465, height: 249), 19),
+        ("AXDialog", CGSize(width: 465, height: 249), 19),
+        ("AXSystemDialog", CGSize(width: 360, height: 100), 19),
+        ("AXSystemDialog", CGSize(width: 465, height: 249), 0),
+    ] as [(String, CGSize, Int)])
+    func partialMatch(subrole: String, size: CGSize, layer: Int) {
+        #expect(!Rules.isFloatingWindow(title: "Chat | Alex", subrole: subrole, size: size, layer: layer))
+    }
+
+    @Test("not when the window server does not list it, so its level is unknown")
+    func unknownLayer() {
+        #expect(!Rules.isFloatingWindow(
+            title: nil, subrole: "AXSystemDialog", size: CGSize(width: 465, height: 249), layer: nil))
+    }
+
     @Test("a floating window that is showing, not kept, while another app is active, is minimized")
     func minimizes() {
         #expect(Rules.shouldMinimize(isMinimized: false, isKept: false, teamsIsActive: false))
@@ -65,18 +89,17 @@ struct RulesTests {
 
     @Test("you are back at Teams when it is active with the meeting or another Teams window focused")
     func backAtTeams() {
-        #expect(Rules.isBackAtTeams(teamsIsActive: true, focusedWindowTitle: "Meeting with Alex"))
-        #expect(Rules.isBackAtTeams(teamsIsActive: true, focusedWindowTitle: nil))
+        #expect(Rules.isBackAtTeams(teamsIsActive: true, focusedIsFloating: false))
     }
 
     @Test("not when the floating window has focus, as after restoring it from the Dock, so the keep it starts lasts")
     func restoredIsNotBackAtTeams() {
-        #expect(!Rules.isBackAtTeams(teamsIsActive: true, focusedWindowTitle: "Meeting compact view | Meeting with Alex"))
+        #expect(!Rules.isBackAtTeams(teamsIsActive: true, focusedIsFloating: true))
     }
 
     @Test("not while another app is active, even with the meeting window behind it on the same Space")
     func otherAppIsNotBackAtTeams() {
-        #expect(!Rules.isBackAtTeams(teamsIsActive: false, focusedWindowTitle: "Meeting with Alex"))
+        #expect(!Rules.isBackAtTeams(teamsIsActive: false, focusedIsFloating: false))
     }
 
     @Test("frames less than a point apart are the same window, since both sources report whole points")

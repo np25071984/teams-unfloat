@@ -13,12 +13,14 @@ import Darwin
 import Foundation
 
 enum Control {
-    static var path: String {
+    /// The per-user temporary directory, the same for launchd and a shell [F11].
+    static var directory: String {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        let dir = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0
+        return confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0
             ? String(cString: buffer) : NSTemporaryDirectory()
-        return (dir as NSString).appendingPathComponent("teams-unfloat.sock")
     }
+
+    static var path: String { (directory as NSString).appendingPathComponent("teams-unfloat.sock") }
 
     private static func address() -> sockaddr_un? {
         var addr = sockaddr_un()

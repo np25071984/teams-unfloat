@@ -5,8 +5,17 @@ import CoreGraphics
 import Foundation
 
 enum Rules {
-    /// Teams' floating meeting window is titled "Meeting compact view | <meeting>" [F1].
+    /// Teams' floating meeting window is titled "Meeting compact view | <meeting>"
+    /// in English [F1].
     static let floatingTitlePrefix = "Meeting compact view"
+
+    /// In any language, the floating window is the only Teams window seen with
+    /// this subrole, at this window level, at this size [F1, F29]. All three
+    /// are required, so that a Teams window not yet seen, such as a
+    /// notification, is not taken for it.
+    static let floatingSubrole = "AXSystemDialog"
+    static let floatingLayer = 19
+    static let floatingSize = CGSize(width: 465, height: 249)
 
     /// Teams for macOS, the current app (not "classic" Teams) [F1].
     static let teamsBundleID = "com.microsoft.teams2"
@@ -31,8 +40,17 @@ enum Rules {
     /// open it: hiding again would go round in a loop [F20].
     static let quietRepeatGuard: TimeInterval = 2
 
-    static func isFloatingWindow(title: String?) -> Bool {
-        title?.hasPrefix(floatingTitlePrefix) == true
+    /// Whether one of Teams' windows is the floating window: by its English
+    /// title, or, in any language, by its subrole, level and size together.
+    /// `layer` is the window server's level for the window, nil when it does
+    /// not list it.
+    static func isFloatingWindow(
+        title: String?, subrole: String? = nil, size: CGSize? = nil, layer: Int? = nil
+    ) -> Bool {
+        if title?.hasPrefix(floatingTitlePrefix) == true { return true }
+        guard subrole == floatingSubrole, layer == floatingLayer, let size else { return false }
+        return abs(size.width - floatingSize.width) < frameTolerance
+            && abs(size.height - floatingSize.height) < frameTolerance
     }
 
     /// Whether to minimize a floating window now. Not when it is already
@@ -57,8 +75,8 @@ enum Rules {
     /// app and its focused window is not the floating window. Restoring the
     /// floating window from the Dock makes Teams active too, and must not end
     /// the keep it starts [F5].
-    static func isBackAtTeams(teamsIsActive: Bool, focusedWindowTitle: String?) -> Bool {
-        teamsIsActive && !isFloatingWindow(title: focusedWindowTitle)
+    static func isBackAtTeams(teamsIsActive: Bool, focusedIsFloating: Bool) -> Bool {
+        teamsIsActive && !focusedIsFloating
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {

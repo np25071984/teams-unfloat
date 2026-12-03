@@ -18,7 +18,7 @@ To skip the animation, teams-unfloat hides Teams for about a tenth of a second, 
 
 ## Is it for you?
 
-teams-unfloat is a small open-source background service, with no app, Dock icon or menu bar. It works with the current Teams for macOS in English, and needs one permission, Accessibility.
+teams-unfloat is a small open-source background service, with no app, Dock icon or menu bar. It works with the current Teams for macOS, and needs one permission, Accessibility. It has been tried with Teams in English; in another language it finds the floating window by its shape, which has not been tried yet.
 
 It may not be what you want if you'd rather keep the floating window and just move it out of the way: Teams lets you drag it anywhere, and that's enough for some people.
 
@@ -32,11 +32,11 @@ curl -fsSL https://raw.githubusercontent.com/np25071984/teams-unfloat/main/insta
 
 This downloads the latest release, checks its checksum and signature, installs `~/.local/bin/teams-unfloat` and starts the service. From then on it starts at every login, and launchd restarts it if it crashes.
 
-On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service checks every 5 seconds and starts by itself once allowed.
+On first start, teams-unfloat asks for **Accessibility** permission and opens the right pane of System Settings: **Privacy & Security → Accessibility**, called **Device Control and Data Access** on macOS 27. Turn on **teams-unfloat** there. If it is not listed, add `~/.local/bin/teams-unfloat` with **+** (⌘⇧G to type the path). The service starts by itself a moment after it is allowed. If you switch it off while the service runs, the service restarts and waits, without asking again, until you switch it back on.
 
 **Upgrade** by running the same command again. The service restarts on the new version and keeps its permission.
 
-**Remove** it with `teams-unfloat uninstall`, which stops the service and removes the binary, its launchd file and its log. Remove **teams-unfloat** from the Accessibility list by hand.
+**Remove** it with `teams-unfloat uninstall`, which stops the service and removes the binary, its launchd file and its log. Remove **teams-unfloat** from the Accessibility (Device Control and Data Access) list by hand.
 
 To install a particular release, or somewhere other than `~/.local`, set `TEAMS_UNFLOAT_VERSION=v0.0.1` or `TEAMS_UNFLOAT_PREFIX=/opt/teams-unfloat` for `sh`, after the `|`. Keep the prefix the same from then on: macOS ties the permission to the binary's path.
 
@@ -51,7 +51,7 @@ brew install teams-unfloat
 brew services start teams-unfloat
 ```
 
-Homebrew loads formulae from a tap only once you trust it, hence `brew trust`. Then turn on **teams-unfloat** in Accessibility; if it is not listed, add `$(brew --prefix)/var/teams-unfloat/teams-unfloat`, which is the copy the service runs. Upgrade with `brew upgrade teams-unfloat && brew services restart teams-unfloat`; the permission is kept. Remove with `brew services stop teams-unfloat && brew uninstall teams-unfloat && rm -rf $(brew --prefix)/var/teams-unfloat`.
+Homebrew loads formulae from a tap only once you trust it, hence `brew trust`. Then turn on **teams-unfloat** in Accessibility, called Device Control and Data Access on macOS 27; if it is not listed, add `$(brew --prefix)/var/teams-unfloat/teams-unfloat`, which is the copy the service runs. Upgrade with `brew upgrade teams-unfloat && brew services restart teams-unfloat`; the permission is kept. Remove with `brew services stop teams-unfloat && brew uninstall teams-unfloat && rm -rf $(brew --prefix)/var/teams-unfloat`.
 
 Use either Homebrew or the installer, not both. To switch from the installer, run `teams-unfloat uninstall` first.
 

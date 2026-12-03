@@ -23,6 +23,7 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F3.** Teams keeps the floating window after the meeting window is back in view and takes it off screen itself. Accessibility still lists it, not minimized, so only the window server's on-screen list (`CGWindowListCopyWindowInfo` with `optionOnScreenOnly`) says whether it is showing. Window titles from that list need Screen Recording permission, so the floating window is matched by its frame against Accessibility's. *(observed; the titles: documented)*
 - **F4.** The floating window exposes a close button through Accessibility, but pressing it does nothing. *(observed)*
 - **F5.** Setting `kAXMinimizedAttribute` minimizes the floating window to the Dock, with the minimize animation, which System Settings offers as Genie or Scale and never off. Restoring it from the Dock posts `AXWindowDeminiaturized`. *(observed)*
+- **F29.** In a call, the floating window is the only Teams window with the subrole `AXSystemDialog` or at level 19, and it is 465×249 points. The meeting window, the main window, the join window and a chat popped out of the meeting are `AXStandardWindow` at level 0; while the floating window shows, the meeting and main windows report `AXDialog`. When Accessibility first lists the floating window, the window server may not list it yet; half a second later it does. Teams' notifications and incoming-call windows have not been checked. *(observed on macOS 27.2, in a call with one participant)*
 
 ### Permission, signing, launchd
 
@@ -35,6 +36,9 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F12.** `log stream` shows `notice` and above by default; `info` and `debug` messages are hidden. *(documented)*
 - **F13.** An Accessibility entry for a path stays switched on when a binary signed with another certificate replaces the one at that path, but does not apply to it: `AXIsProcessTrusted` stays false until the entry is removed with **−** and the binary added again. `tccutil reset Accessibility` takes only bundle IDs, so it cannot remove a bare binary's entry. *(observed)*
 - **F14.** `launchctl bootstrap` straight after `bootout` of the same label can fail transiently with an I/O error. *(believed)*
+- **F26.** macOS posts the distributed notification `com.apple.accessibility.api`, with no details, to every process whenever the Accessibility list changes. When it arrives, `AXIsProcessTrusted` still gives the old answer; within half a second it gives the new one. A process that loses the permission while it runs does not get it back: switched on again, `AXIsProcessTrusted` stays false for that process (still after 9 minutes), while a new process gets true at once. *(observed on macOS 27.2)*
+- **F27.** A background app that is never active, as the service is, gets `com.apple.accessibility.api` when its observer asks for immediate delivery. *(observed on macOS 27.2)* Without that, AppKit holds back distributed notifications from an app that is not active. *(believed)*
+- **F28.** On macOS 27 the Accessibility list in System Settings → Privacy & Security is called **Device Control and Data Access**. The URL `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` still opens it. *(observed on macOS 27.2)*
 
 ### Homebrew
 
@@ -56,7 +60,8 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 ## Non-goals and known gaps
 
 - **Animation in two cases.** When you have hidden Teams yourself, or within 2 seconds of the last quiet minimize, the window is minimized with the animation **[F5]**. Other ways to remove the window fail: moving it off screen leaves part of it showing **[F19]**, closing it does nothing **[F4]**, and making another app's window transparent or moving it between Spaces needs System Integrity Protection partly off.
-- **Other languages.** The floating window is found by its English title **[F1]**. Teams in another language titles it differently, and teams-unfloat leaves it alone.
+- **Other languages.** The floating window is found by its English title, or by its subrole, level and size together **[F1, F29]**. Teams in another language has not been tried. If Teams gives the window another size there, or on another display, teams-unfloat leaves it alone.
+- **Teams' notifications** have not been checked against that match **[F29]**. Requiring all three makes one being taken for the floating window unlikely.
 - **Classic Teams** (`com.microsoft.teams`) is not watched.
 - **Several displays** have not been tried.
 
@@ -76,7 +81,8 @@ Everything runs on the main thread except the control socket's, which hands each
 ## Unfloater
 
 - Events, and nothing else, start work: an `AXObserver` on Teams for `AXWindowCreated` and `AXFocusedWindowChanged`; on each floating window `AXTitleChanged`, `AXWindowMiniaturized` and `AXWindowDeminiaturized` **[F2, F5]**; and `NSWorkspace` notifications for another Space, another active app, and an app launching or quitting.
-- Each event runs a check at once and again 0.3s and 1s later, replacing the checks of the event before **[F21]**. A check minimizes a floating window that is on screen **[F3]**; a new floating window is minimized at once **[F2]**.
+- Each event runs a check at once and again 0.3s and 1s later, replacing the checks of the event before **[F21]**. A check minimizes a floating window that is on screen **[F3]**; a new floating window is minimized at once **[F2]**, or, when it is found by its shape rather than its title, by the check 0.3s later **[F29]**.
+- A floating window is one with the English title, or with the subrole, level and size of F29. The level is the window server's, found by matching frames; its list is copied only for a window whose subrole matches **[F3, F29]**.
 - Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. Checks are skipped in between, when Teams' windows are hidden by teams-unfloat, not by you. Otherwise the window is minimized with the animation **[F5]**. Nothing is minimized while Teams is active, so hiding it never takes your focus **[F23]**.
 - "At Teams" means Teams is the active app, not that a Teams window is on screen **[F24]**.
 - `AXWindowDeminiaturized` on a floating window keeps it; `AXWindowMiniaturized` on the kept window, or Teams being active with another window focused, ends the keep **[F5]**.
@@ -90,8 +96,9 @@ Everything runs on the main thread except the control socket's, which hands each
 1. If the control socket answers `ping`, another instance runs: exit 1.
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
 3. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it.
-4. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings, and poll every 5 seconds **[F6]**.
-5. `NSApp.run()`.
+4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
+5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
+6. `NSApp.run()`.
 
 ### Control socket
 
@@ -136,7 +143,9 @@ Named on the type that owns them, with the reason:
 | Steps of a quiet minimize | 50ms | `Rules.hideSettle` **[F22]** |
 | No second quiet minimize within | 2s | `Rules.quietRepeatGuard` **[F20]** |
 | Frame tolerance | 1pt | `Rules.frameTolerance` |
-| Permission poll | 5s | `Daemon.permissionInterval` |
+| The floating window's subrole, level, size | `AXSystemDialog`, 19, 465×249 | `Rules.floatingSubrole`, `floatingLayer`, `floatingSize` **[F29]** |
+| Permission check after its notification | 1s | `Daemon.permissionSettle` **[F26]** |
+| Permission check while waiting, without a notification | 60s | `Daemon.permissionFallback` |
 | Bootstrap retry | 200ms × 15 | `Service.bootstrap` **[F14]** |
 
 ## Verification
@@ -152,3 +161,4 @@ A change is done when `swift test` passes and these do, on a real desktop during
 - [ ] `teams-unfloat status` shows the floating window's state and the count.
 - [ ] Outside calls, and in a call while nothing changes, `top -pid <pid> -stats cpu,idlew` shows about 0% CPU and no idle wakeups.
 - [ ] After `teams-unfloat stop` and logging out and in, the service is not running.
+- [ ] Switching teams-unfloat off in the Accessibility list restarts the service (`teams-unfloat logs`); switching it on again starts it within about a second.

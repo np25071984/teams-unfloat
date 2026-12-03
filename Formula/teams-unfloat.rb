@@ -38,7 +38,8 @@ class TeamsUnfloat < Formula
         brew services start teams-unfloat
 
       Then turn on "teams-unfloat" in System Settings > Privacy & Security >
-      Accessibility. If it is not listed, add this file with +:
+      Accessibility (Device Control and Data Access on macOS 27). If it is not
+      listed, add this file with +:
         #{var}/teams-unfloat/teams-unfloat
 
       After `brew upgrade teams-unfloat`, restart it on the new version:
