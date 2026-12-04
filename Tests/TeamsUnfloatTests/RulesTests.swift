@@ -51,6 +51,59 @@ struct RulesTests {
             title: nil, subrole: "AXSystemDialog", size: CGSize(width: 465, height: 249), layer: nil))
     }
 
+    @Test("switching away from Teams is checked, since that is what makes Teams show the floating window")
+    func switchFromTeams() {
+        #expect(Rules.switchMatters(from: Rules.teamsBundleID, to: "com.apple.Safari", floatingKnown: false, teamsWatched: true))
+    }
+
+    @Test("switching to Teams is checked, so a floating window left showing in Teams is minimized once settled")
+    func switchToTeams() {
+        #expect(Rules.switchMatters(from: "com.apple.Safari", to: Rules.teamsBundleID, floatingKnown: false, teamsWatched: true))
+    }
+
+    @Test("a switch between two other apps is ignored outside a call, where there is no floating window to minimize")
+    func switchBetweenOthers() {
+        #expect(!Rules.switchMatters(from: "com.apple.Safari", to: "com.tinyspeck.slackmacgap", floatingKnown: false, teamsWatched: true))
+        #expect(!Rules.switchMatters(from: nil, to: nil, floatingKnown: false, teamsWatched: true))
+    }
+
+    @Test("any switch is checked while a floating window is known, since another app in front can bring it back")
+    func switchWhileFloatingKnown() {
+        #expect(Rules.switchMatters(from: "com.apple.Safari", to: "com.tinyspeck.slackmacgap", floatingKnown: true, teamsWatched: true))
+    }
+
+    @Test("any switch is checked while Teams is not watched, since no new-window notification would tell of a floating window")
+    func switchWhileUnwatched() {
+        #expect(Rules.switchMatters(
+            from: "com.apple.Safari", to: "com.tinyspeck.slackmacgap", floatingKnown: false, teamsWatched: false))
+    }
+
+    @Test("a floating window found by the latest check is known, so later switches are checked")
+    func floatingKnownWhenFound() {
+        #expect(Rules.floatingKnown(found: true, unanswered: false))
+    }
+
+    @Test("a check Teams did not answer counts as one known, since a floating window may be there unseen")
+    func floatingKnownWhenUnanswered() {
+        #expect(Rules.floatingKnown(found: false, unanswered: true))
+    }
+
+    @Test("a check that answered and found none leaves none known, so switches between other apps are ignored")
+    func floatingNotKnown() {
+        #expect(!Rules.floatingKnown(found: false, unanswered: false))
+    }
+
+    @Test("Teams launching or quitting is checked, to start or stop watching it")
+    func teamsLaunchOrQuit() {
+        #expect(Rules.launchOrQuitMatters(of: Rules.teamsBundleID))
+    }
+
+    @Test("another app launching or quitting is ignored: one that opens in front is checked for when it becomes active")
+    func otherLaunchOrQuit() {
+        #expect(!Rules.launchOrQuitMatters(of: "com.apple.Safari"))
+        #expect(!Rules.launchOrQuitMatters(of: nil))
+    }
+
     @Test("a floating window that is showing while another app is active is minimized, at once")
     func minimizes() {
         #expect(Rules.shouldMinimize(isMinimized: false, teamsIsActive: false, isFocused: false, settled: false))

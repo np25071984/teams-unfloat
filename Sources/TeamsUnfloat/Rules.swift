@@ -65,6 +65,33 @@ enum Rules {
             && abs(size.height - floatingSize.height) < frameTolerance
     }
 
+    /// Whether a switch from one app to another is worth a check: when Teams
+    /// is the app left or the app activated, since leaving Teams is what makes
+    /// it show the floating window [F1], and in Teams it is minimized only
+    /// after the event settles [F30]; when a floating window is known, as in a
+    /// call, where another app in front brings it back [F1, F24]; and while
+    /// Teams is not watched, since no new-window notification would tell of
+    /// one. Outside a call there is none, and the switches between other apps
+    /// that make up most of them would each cost three checks for nothing.
+    static func switchMatters(
+        from previous: String?, to activated: String?, floatingKnown: Bool, teamsWatched: Bool
+    ) -> Bool {
+        floatingKnown || !teamsWatched || previous == teamsBundleID || activated == teamsBundleID
+    }
+
+    /// Whether a floating window counts as known after a check: one was found,
+    /// or Teams did not answer, so one may be there unseen [F31].
+    static func floatingKnown(found: Bool, unanswered: Bool) -> Bool {
+        found || unanswered
+    }
+
+    /// Whether an app launching or quitting is worth a check: only Teams,
+    /// whose windows are the only ones watched. Another app that opens in
+    /// front is checked for when it becomes active.
+    static func launchOrQuitMatters(of app: String?) -> Bool {
+        app == teamsBundleID
+    }
+
     /// Whether to minimize a floating window now, one that is on screen and
     /// not minimized yet. While another app is active, always. While Teams is
     /// active, as when you minimize the meeting window and work in another
