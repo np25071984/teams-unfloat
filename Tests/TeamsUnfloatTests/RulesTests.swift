@@ -96,6 +96,37 @@ struct RulesTests {
             floatingKnown: false, teamsRunning: false, teamsWatched: false))
     }
 
+    @Test("a switch to or from Teams is checked even before its launch is reported, since Teams can be active first")
+    func switchWithTeamsNotYetListed() {
+        #expect(Rules.switchMatters(
+            from: Rules.teamsBundleID, to: "com.apple.Safari",
+            floatingKnown: false, teamsRunning: false, teamsWatched: false))
+        #expect(Rules.switchMatters(
+            from: "com.apple.Safari", to: Rules.teamsBundleID,
+            floatingKnown: false, teamsRunning: false, teamsWatched: false))
+    }
+
+    @Test("a known floating window keeps switches checked whether or not Teams is found running")
+    func switchWhileFloatingKnownWithoutTeams() {
+        #expect(Rules.switchMatters(
+            from: "com.apple.Safari", to: "com.tinyspeck.slackmacgap",
+            floatingKnown: true, teamsRunning: false, teamsWatched: false))
+    }
+
+    @Test("whether Teams runs is asked only when nothing else decides, since it lists the running apps")
+    func teamsRunningAskedLast() {
+        var asked = false
+        func running() -> Bool { asked = true; return true }
+        _ = Rules.switchMatters(
+            from: Rules.teamsBundleID, to: "com.apple.Safari",
+            floatingKnown: true, teamsRunning: running(), teamsWatched: false)
+        #expect(!asked)
+        _ = Rules.switchMatters(
+            from: "com.apple.Safari", to: "com.tinyspeck.slackmacgap",
+            floatingKnown: false, teamsRunning: running(), teamsWatched: false)
+        #expect(asked)
+    }
+
     @Test("a floating window found by the latest check is known, so later switches are checked")
     func floatingKnownWhenFound() {
         #expect(Rules.floatingKnown(found: true, unanswered: false))

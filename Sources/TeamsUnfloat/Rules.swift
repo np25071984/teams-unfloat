@@ -75,10 +75,13 @@ enum Rules {
     /// launch is checked. Outside a call there is no floating window, and the
     /// switches between other apps that make up most of them would each cost
     /// three checks for nothing.
+    /// `teamsRunning` is asked last, only when nothing else decides, since it
+    /// lists the running apps.
     static func switchMatters(
-        from previous: String?, to activated: String?, floatingKnown: Bool, teamsRunning: Bool, teamsWatched: Bool
+        from previous: String?, to activated: String?, floatingKnown: Bool,
+        teamsRunning: @autoclosure () -> Bool, teamsWatched: Bool
     ) -> Bool {
-        floatingKnown || (teamsRunning && !teamsWatched) || previous == teamsBundleID || activated == teamsBundleID
+        floatingKnown || previous == teamsBundleID || activated == teamsBundleID || (!teamsWatched && teamsRunning())
     }
 
     /// Whether a floating window counts as known after a check: one was found,
