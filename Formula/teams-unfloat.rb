@@ -1,9 +1,9 @@
 class TeamsUnfloat < Formula
   desc "Minimizes Microsoft Teams' floating meeting window on macOS"
   homepage "https://github.com/np25071984/teams-unfloat"
-  url "https://github.com/np25071984/teams-unfloat/releases/download/v0.1.0/teams-unfloat-macos.tar.gz"
-  version "0.1.0"
-  sha256 "fd7494659984bbbfa2c66a589a98b4ad87c7662adf1866ec5a153e63fef978a5"
+  url "https://github.com/np25071984/teams-unfloat/releases/download/v0.1.1/teams-unfloat-macos.tar.gz"
+  version "0.1.1"
+  sha256 "72dfddc75ac7bf38437b7e46cd7d20d88336c002f2837aed3ef88569a15103ad"
   license "MIT"
 
   depends_on :macos
