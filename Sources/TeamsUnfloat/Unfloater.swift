@@ -1,10 +1,10 @@
 // Watches Microsoft Teams and minimizes its floating meeting window.
 //
 // Only events wake it: Teams creating or retitling a window, the focused
-// window changing, another app becoming active, another Space. Each runs a
-// check at once and two more shortly after [F2, F21]; with no events there is
-// no work at all. What to do is decided in Rules; this class only
-// asks macOS and acts.
+// window changing, another Space, and the app switches, launches and quits
+// that Rules says matter. Each runs a check at once and two more shortly
+// after [F2, F21]; with no events there is no work at all. What to do is
+// decided in Rules; this class only asks macOS and acts.
 
 import AppKit
 import ApplicationServices
@@ -20,6 +20,10 @@ final class Unfloater {
     private var lastQuietMinimize = Date.distantPast
     /// Checks run again since the latest event because Teams did not answer.
     private var retries = 0
+    /// The active app's bundle ID, to tell a switch away from Teams.
+    private var activeApp: String?
+    /// Whether the latest check found a floating window, or could not tell.
+    private var floatingKnown = false
 
     /// How long any Accessibility call waits for Teams, instead of the system's
     /// default of several seconds [F31]. Every call runs on the main thread,
@@ -33,11 +37,31 @@ final class Unfloater {
         // asks, Teams' windows included [F31].
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.messagingTimeout)
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
-                     NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.event() }
+        activeApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) {
+            [weak self] _ in self?.event()
+        }
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+            [weak self] note in self?.activated(Self.bundleID(note))
+        }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                if Rules.launchOrQuitMatters(of: Self.bundleID(note)) { self?.event() }
+            }
         }
         event()
+    }
+
+    /// The app the notification is about.
+    private static func bundleID(_ note: Notification) -> String? {
+        (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+    }
+
+    private func activated(_ app: String?) {
+        let previous = activeApp
+        activeApp = app
+        if Rules.switchMatters(from: previous, to: app, floatingKnown: floatingKnown,
+                                teamsWatched: observer != nil) { event() }
     }
 
     // MARK: State for `status`
@@ -90,6 +114,7 @@ final class Unfloater {
         guard !minimizingQuietly else { return false }
         guard let app = Self.teams() else {
             stopObserving()
+            floatingKnown = false
             report.update {
                 $0.teamsPID = nil
                 $0.floating = "Teams is not running"
@@ -111,6 +136,7 @@ final class Unfloater {
             }
             return (true, showing)
         }
+        floatingKnown = Rules.floatingKnown(found: found, unanswered: unanswered)
         report.update {
             $0.teamsPID = pid
             $0.floating = unanswered ? "unknown, Teams is not responding"

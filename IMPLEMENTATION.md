@@ -83,7 +83,7 @@ Everything runs on the main thread except the control socket's, which reads only
 
 ## Unfloater
 
-- Events, and nothing else, start work: an `AXObserver` on Teams for `AXWindowCreated` and `AXFocusedWindowChanged`; on each new window `AXTitleChanged` **[F2]**; and `NSWorkspace` notifications for another Space, another active app, and an app launching or quitting.
+- Events, and nothing else, start work: an `AXObserver` on Teams for `AXWindowCreated` and `AXFocusedWindowChanged`; on each new window `AXTitleChanged` **[F2]**; and `NSWorkspace` notifications for another Space, another active app, and an app launching or quitting. Each notification names its app, and the app left is the one activated before; which of them start a check is decided in `Rules`.
 - Each event runs a check at once and again 0.3s and 1s later, replacing the checks of the event before **[F21]**. A check minimizes a floating window that is on screen **[F3]**; a new floating window is minimized at once **[F2]**, or, when it is found by its shape rather than its title, by the check 0.3s later **[F29]**.
 - A floating window is one with the English title, or with the subrole, level and size of F29. The level is the window server's, found by matching frames; its list is copied only for a window whose subrole matches **[F3, F29]**.
 - Every Accessibility call times out after 0.5s, set once on the system-wide element, and a check stops calling Teams after 1s **[F31]**. Each call's answer is sorted into done, unanswered (`kAXErrorCannotComplete`, or out of time) and refused (any other error); which of them lead to a retry, and when Teams counts as watched, is decided in `Rules`.
