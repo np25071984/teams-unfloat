@@ -70,13 +70,18 @@ enum Rules {
     /// it show the floating window [F1], and in Teams it is minimized only
     /// after the event settles [F30]; when a floating window is known, as in a
     /// call, where another app in front brings it back [F1, F24]; and while
-    /// Teams is not watched, since no new-window notification would tell of
-    /// one. Outside a call there is none, and the switches between other apps
-    /// that make up most of them would each cost three checks for nothing.
+    /// Teams runs but is not watched, since no new-window notification would
+    /// tell of one. Not while Teams is not running: it has no windows, and its
+    /// launch is checked. Outside a call there is no floating window, and the
+    /// switches between other apps that make up most of them would each cost
+    /// three checks for nothing.
+    /// `teamsRunning` is asked last, only when nothing else decides, since it
+    /// lists the running apps.
     static func switchMatters(
-        from previous: String?, to activated: String?, floatingKnown: Bool, teamsWatched: Bool
+        from previous: String?, to activated: String?, floatingKnown: Bool,
+        teamsRunning: @autoclosure () -> Bool, teamsWatched: Bool
     ) -> Bool {
-        floatingKnown || !teamsWatched || previous == teamsBundleID || activated == teamsBundleID
+        floatingKnown || previous == teamsBundleID || activated == teamsBundleID || (!teamsWatched && teamsRunning())
     }
 
     /// Whether a floating window counts as known after a check: one was found,
