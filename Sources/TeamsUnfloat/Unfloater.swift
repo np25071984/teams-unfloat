@@ -61,7 +61,7 @@ final class Unfloater {
         let previous = activeApp
         activeApp = app
         if Rules.switchMatters(from: previous, to: app, floatingKnown: floatingKnown,
-                                teamsWatched: observer != nil) { event() }
+                                teamsRunning: Self.teams() != nil, teamsWatched: observer != nil) { event() }
     }
 
     // MARK: State for `status`
