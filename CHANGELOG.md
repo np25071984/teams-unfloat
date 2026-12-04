@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-04
+
+- **Less work outside calls.** Switching between other apps, or another app launching or quitting, no longer makes the service look at Teams' windows. It still checks when you switch to or from Teams, and on every switch while a floating window is around. Nothing to do when upgrading.
+
 ## 0.1.0 — 2026-12-03
 
 - **Any language.** The floating window is found by its shape as well as its English title, so Teams in another language is no longer left alone.
