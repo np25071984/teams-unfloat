@@ -35,6 +35,15 @@ enum Rules {
     /// before the minimize, so that it has no animation [F22].
     static let hideSettle: TimeInterval = 0.05
 
+    /// How long the service, quitting or starting, waits for a Teams it asked
+    /// to show to be shown [F33]. Showing it takes well under a tenth of a
+    /// second [F22]; this is ample, and short enough not to slow a stop.
+    static let showWait: TimeInterval = 0.5
+
+    /// How often that wait asks whether Teams is shown: often enough that a
+    /// stop waits barely longer than Teams takes, and at most fifty times.
+    static let showPoll: TimeInterval = 0.01
+
     /// A floating window that appears this soon after a quiet minimize is
     /// minimized the plain way, in case showing Teams again is what made Teams
     /// open it: hiding again would go round in a loop [F20].
@@ -119,6 +128,49 @@ enum Rules {
         teamsIsActive: Bool, teamsIsHidden: Bool, secondsSinceLastQuiet: TimeInterval
     ) -> Bool {
         !teamsIsActive && !teamsIsHidden && secondsSinceLastQuiet >= quietRepeatGuard
+    }
+
+    /// How recent a quiet minimize cut short must be for the next service to
+    /// show Teams again. launchd starts a crashed service again within
+    /// seconds, so a minute is ample; anything older is from a service that
+    /// was not started again, and Teams hidden since then was hidden by you.
+    static let hiddenRecoveryWindow: TimeInterval = 60
+
+    /// Whether to show Teams again when the service starts, after an earlier
+    /// one hid it for a quiet minimize and stopped before it was sure Teams
+    /// showed again: crashed, killed, or quit [F33]. `hiddenPID` is the Teams
+    /// it hid and `secondsSinceHidden` how long ago, as the file it left says;
+    /// nil without one. Only that same Teams, since one started since was not
+    /// hidden by teams-unfloat, and only recently.
+    /// `teamsIsHidden`: a Teams that is not hidden needs nothing, and the log
+    /// should not say it was shown again.
+    static func shouldShowTeamsAtStart(
+        teamsIsHidden: Bool, hiddenPID: pid_t?, teamsPID: pid_t?, secondsSinceHidden: TimeInterval?
+    ) -> Bool {
+        guard teamsIsHidden, let hiddenPID, hiddenPID == teamsPID, let secondsSinceHidden else { return false }
+        return secondsSinceHidden >= 0 && secondsSinceHidden < hiddenRecoveryWindow
+    }
+
+    /// The file a quiet minimize leaves while Teams is hidden: Teams' pid and
+    /// when it was hidden, in seconds since 1970.
+    static func hiddenMarker(pid: pid_t, hiddenAt: Date) -> String {
+        "\(pid) \(Int(hiddenAt.timeIntervalSince1970))\n"
+    }
+
+    /// The pid and time from that file, each nil when missing or unreadable.
+    static func parseHiddenMarker(_ text: String) -> (pid: pid_t?, hiddenAt: Date?) {
+        let fields = text.split(whereSeparator: \.isWhitespace)
+        let pid = fields.first.flatMap { pid_t($0) }
+        let time = fields.dropFirst().first.flatMap { TimeInterval($0) }
+        return (pid, time.map { Date(timeIntervalSince1970: $0) })
+    }
+
+    /// Whether a quitting service keeps the file that says it hid Teams: only
+    /// when Teams was not seen shown again in time, so that the next start
+    /// shows it [F33]. Once Teams is shown, a file left behind would make a
+    /// start within the minute undo a ⌘H of yours.
+    static func keepHiddenMarkerOnQuit(teamsShown: Bool) -> Bool {
+        !teamsShown
     }
 
     /// Whether to check again after a check that Teams did not answer in full.

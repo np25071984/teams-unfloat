@@ -1,6 +1,7 @@
 // What happens to Teams' floating meeting window, and how it is minimized.
 
 import CoreGraphics
+import Foundation
 import Testing
 @testable import teams_unfloat
 
@@ -197,6 +198,70 @@ struct RulesTests {
     func notQuietTwiceInARow() {
         #expect(!Rules.shouldMinimizeQuietly(teamsIsActive: false, teamsIsHidden: false, secondsSinceLastQuiet: 1.9))
         #expect(Rules.shouldMinimizeQuietly(teamsIsActive: false, teamsIsHidden: false, secondsSinceLastQuiet: 2))
+    }
+
+    @Test("a Teams left hidden by a service that stopped during a quiet minimize is shown again at the next start")
+    func showTeamsLeftHidden() {
+        #expect(Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: 5))
+    }
+
+    @Test("a Teams started since is not: teams-unfloat did not hide it, so you did")
+    func notAnotherTeams() {
+        #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: 501, teamsPID: 777, secondsSinceHidden: 5))
+    }
+
+    @Test("nor after a minute: launchd would have started the service again by then, so Teams hidden now was hidden by you")
+    func notLongAfter() {
+        #expect(!Rules.shouldShowTeamsAtStart(
+            teamsIsHidden: true, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: Rules.hiddenRecoveryWindow))
+        #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: 86400))
+    }
+
+    @Test("nor when the time is in the future, as after the clock was set back")
+    func notFromTheFuture() {
+        #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: -5))
+    }
+
+    @Test("nor from a file with no time in it, as one cut short while being written: its age is unknown")
+    func notWithoutTime() {
+        #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: nil))
+    }
+
+    @Test("nor when Teams is not hidden: nothing to do, and nothing to log")
+    func notWhenShown() {
+        #expect(!Rules.shouldShowTeamsAtStart(
+            teamsIsHidden: false, hiddenPID: 501, teamsPID: 501, secondsSinceHidden: 5))
+    }
+
+    @Test("the file a quiet minimize leaves reads back as the pid and time it was written with")
+    func markerRoundTrip() {
+        let hiddenAt = Date(timeIntervalSince1970: 1_765_000_000)
+        let read = Rules.parseHiddenMarker(Rules.hiddenMarker(pid: 501, hiddenAt: hiddenAt))
+        #expect(read.pid == 501)
+        #expect(read.hiddenAt == hiddenAt)
+    }
+
+    @Test("a file cut short or garbled reads as unknown, which shows nothing", arguments: ["", "501", "501 soon", "x 1765000000"])
+    func markerGarbled(text: String) {
+        let read = Rules.parseHiddenMarker(text)
+        #expect(read.pid == nil || read.hiddenAt == nil)
+    }
+
+    @Test("a service that quits while Teams is still hidden leaves word for the next start, which shows it")
+    func keepMarkerWhileHidden() {
+        #expect(Rules.keepHiddenMarkerOnQuit(teamsShown: false))
+    }
+
+    @Test("one that saw Teams shown again leaves none, so a start soon after cannot undo your ⌘H")
+    func dropMarkerOnceShown() {
+        #expect(!Rules.keepHiddenMarkerOnQuit(teamsShown: true))
+    }
+
+    @Test("nothing to show when no quiet minimize was cut short, or Teams is not running", arguments: [
+        (nil, 501), (501, nil), (nil, nil),
+    ] as [(Int32?, Int32?)])
+    func nothingToShow(hidden: Int32?, teams: Int32?) {
+        #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: hidden, teamsPID: teams, secondsSinceHidden: 5))
     }
 
     @Test("a check Teams did not answer is tried again, so a floating window that appeared while Teams was busy is still minimized")

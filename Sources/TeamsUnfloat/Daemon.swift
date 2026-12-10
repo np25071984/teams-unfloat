@@ -78,11 +78,12 @@ final class Daemon {
 
         // Without the socket, `status` cannot reach this service and a second
         // one would not see it running, so a broken socket means a restart.
+        // Held strongly: the daemon lives as long as the process, and a way out
+        // must never depend on it still being there.
         let served = Control.serve({ [weak self] in self?.answer($0) ?? "" }) { reason in
             DispatchQueue.main.async {
                 Log.warn("control socket stopped accepting (\(reason)); restarting")
-                Control.removeSocket()
-                exit(Self.restartExitCode)
+                self.quit(Self.restartExitCode)
             }
         }
         guard served else {
@@ -94,6 +95,7 @@ final class Daemon {
         // active, and this one never is, so they are asked for at once [F27].
         permissionObserver = PermissionObserver { [weak self] in self?.permissionDidChange() }
         Log.info("teams-unfloat \(version) started, pid \(getpid())")
+        Unfloater.showTeamsLeftHidden()
 
         if AXIsProcessTrusted() {
             start()
@@ -155,8 +157,7 @@ final class Daemon {
             }
             Log.warn("Accessibility permission taken away; restarting to wait for it")
             FileManager.default.createFile(atPath: Self.permissionTakenMarker, contents: nil)
-            Control.removeSocket()
-            exit(Self.restartExitCode)
+            quit(Self.restartExitCode)
         case .none:
             break
         }
@@ -166,14 +167,26 @@ final class Daemon {
         for (sig, name) in [(SIGTERM, "SIGTERM"), (SIGINT, "SIGINT")] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            // Held strongly, like the socket's: SIGTERM is ignored otherwise,
+            // so a stop must never depend on the daemon still being there.
             source.setEventHandler {
                 Log.info("\(name): quitting")
-                Control.removeSocket()
-                exit(0)
+                self.quit(0)
             }
             source.resume()
             signals.append(source)
         }
+    }
+
+    /// Every way out once running: shows Teams again if a quiet minimize has it
+    /// hidden, so that it is not left hidden [F33], and removes the socket.
+    /// `teams-unfloat stop` and `restart` arrive here as SIGTERM [F34]. Signals
+    /// and the minimize's steps both run on the main thread, so a quit comes
+    /// between two steps, never during one.
+    private func quit(_ code: Int32) -> Never {
+        unfloater.showTeamsAgain(quitting: true)
+        Control.removeSocket()
+        exit(code)
     }
 
     // MARK: Control socket
