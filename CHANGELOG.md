@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 — 2026-12-10
+
+- **Teams never left hidden.** To minimize without the animation, the service hides Teams for about a tenth of a second. If it is stopped or restarted in that moment, it now shows Teams again before it quits; if it crashes, it shows Teams again when launchd starts it, within seconds.
+- **Less work while Teams is not running.** Switching apps no longer makes the service look for Teams' windows when Teams is not running.
+
+Nothing to do when upgrading.
+
 ## 0.1.1 — 2026-12-04
 
 - **Less work outside calls.** Switching between other apps, or another app launching or quitting, no longer makes the service look at Teams' windows. It still checks when you switch to or from Teams, and on every switch while a floating window is around. Nothing to do when upgrading.

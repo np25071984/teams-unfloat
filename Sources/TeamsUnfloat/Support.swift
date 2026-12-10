@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-let version = "0.1.1"
+let version = "0.1.2"
 
 extension CommandLine {
     /// This binary's absolute path, symlinks resolved: what launchd must run,
