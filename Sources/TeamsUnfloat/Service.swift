@@ -118,8 +118,8 @@ enum Service {
         return code
     }
 
-    /// Stops the service and removes it: the launchd file, the log and this
-    /// binary.
+    /// Stops the service and removes it: the launchd file, the log, the files
+    /// it leaves beside the control socket, and this binary.
     static func uninstall() -> Int32 {
         if isHomebrew {
             fputs("teams-unfloat: installed by Homebrew; run `brew services stop teams-unfloat && brew uninstall teams-unfloat`, "
@@ -129,7 +129,8 @@ enum Service {
         if state(ownLabel).loaded { bootout() }
         let binary = CommandLine.executable
         var removed: [String] = []
-        for path in [plist(ownLabel), logFile, binary] where FileManager.default.fileExists(atPath: path) {
+        let left = [Daemon.permissionTakenMarker, Unfloater.hiddenMarker]
+        for path in [plist(ownLabel), logFile] + left + [binary] where FileManager.default.fileExists(atPath: path) {
             do {
                 try FileManager.default.removeItem(atPath: path)
                 removed.append(path)

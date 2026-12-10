@@ -9,7 +9,7 @@ What teams-unfloat must do, the macOS and Teams behaviour that dictates how, and
 - When Teams shows its floating meeting window, minimize it: whether you are in another app, or in Teams with the meeting window minimized.
 - Never take your focus away, and leave the floating window alone while you click it.
 - Minimize it without the minimize animation where possible.
-- Never touch any other window, and never quit Teams. Teams is hidden only for the tenth of a second a quiet minimize takes.
+- Never touch any other window, and never quit Teams. Teams is hidden only for the tenth of a second a quiet minimize takes, and never left hidden, even when the service stops in that tenth of a second.
 - Cost nothing noticeable: no work at all between events, and no timer that runs on its own.
 
 ## Platform facts
@@ -59,12 +59,17 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 - **F23.** Hiding the active app makes another app active, and showing it again does not make it active. *(observed)*
 - **F24.** A window covered by another app's window is still in the window server's on-screen list. So with another app in front of the meeting window on the same Space, the meeting window counts as on screen while Teams shows the floating window over the other app. *(observed, in a phone video of the floating window over Slack)*
 - **F25.** Screen recordings and screenshots do not capture Teams' floating window, so it can only be checked by eye or with a camera. *(observed)*
+- **F33.** `NSRunningApplication.unhide()` only asks the app to show itself; it takes effect a moment later. An `NSRunningApplication` kept updates `isHidden` only as the main thread handles events, which it does not inside a signal handler's block; a new one, made for the pid, reports the current state. Whether the request survives the asking process exiting straight after is not known. *(believed)*
+- **F34.** `launchctl kickstart -k` and `launchctl bootout` stop a running agent with `SIGTERM`. *(observed on macOS 27.2, with an agent that logs the signal it gets)*
+- **F35.** Hiding and showing another app with `NSRunningApplication` needs no Accessibility permission. *(believed)*
 
 ## Non-goals and known gaps
 
 - **Animation in two cases.** When you have hidden Teams yourself, or within 2 seconds of the last quiet minimize, the window is minimized with the animation **[F5]**. Other ways to remove the window fail: moving it off screen leaves part of it showing **[F19]**, closing it does nothing **[F4]**, and making another app's window transparent or moving it between Spaces needs System Integrity Protection partly off.
 - **Other languages.** The floating window is found by its English title, or by its subrole, level and size together **[F1, F29]**. Teams in another language has not been tried. If Teams gives the window another size there, or on another display, teams-unfloat leaves it alone.
 - **Teams' notifications** have not been checked against that match **[F29]**. Requiring all three makes one being taken for the floating window unlikely.
+- **Killed and not started again.** A service killed with `kill -9` during a quiet minimize leaves Teams hidden until launchd starts it again, within seconds. One kept stopped instead leaves Teams hidden until you show it; when a later start still shows it is **specified by** `RulesTests.swift`.
+- **A stop that does not see Teams shown.** If Teams takes longer than the wait to show after a `stop` during a quiet minimize, the file stays, and a `start` soon after shows Teams even if you have hidden it since.
 - **Classic Teams** (`com.microsoft.teams`) is not watched.
 - **Several displays** have not been tried.
 
@@ -88,7 +93,7 @@ Everything runs on the main thread except the control socket's, which reads only
 - A floating window is one with the English title, or with the subrole, level and size of F29. The level is the window server's, found by matching frames; its list is copied only for a window whose subrole matches **[F3, F29]**.
 - Every Accessibility call times out after 0.5s, set once on the system-wide element, and a check stops calling Teams after 1s **[F31]**. Each call's answer is sorted into done, unanswered (`kAXErrorCannotComplete`, or out of time) and refused (any other error); which of them lead to a retry, and when Teams counts as watched, is decided in `Rules`.
 - Each check records what it found in a report behind a lock: Teams' pid, the floating window's state, when it checked, and how many were minimized. `status` answers from it on the control socket's thread, without waiting for the main thread or asking Teams.
-- Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. Checks are skipped in between, when Teams' windows are hidden by teams-unfloat, not by you. Otherwise the window is minimized with the animation **[F5]**: always while Teams is active, since hiding Teams would take your focus **[F23]**.
+- Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. Checks are skipped in between, when Teams' windows are hidden by teams-unfloat, not by you. Before hiding Teams it writes Teams' pid and the time to `teams-unfloat.teams-hidden` beside the control socket, and removes the file once Teams is shown again. Every exit of the service, `stop` and `restart` included **[F34]**, shows Teams first if it is hidden, waits up to half a second for it to be shown, and keeps the file only if it was not **[F33]**. A service that dies without exiting leaves the file too. The next service reads it before it waits for the permission **[F35]**; when `Rules` says to show Teams, it does, and waits for Teams to be shown before the first check, which would otherwise take Teams for hidden by you. Otherwise the window is minimized with the animation **[F5]**: always while Teams is active, since hiding Teams would take your focus **[F23]**.
 - While Teams is active, a floating window is minimized only by the checks after an event, giving Teams time to remove it itself when the meeting window is back in view **[F3, F30]**, and not while it has focus. "Teams is active" means it is the active app, not that a Teams window is on screen **[F24]**.
 
 **Specified by** `Tests/TeamsUnfloatTests/RulesTests.swift`.
@@ -99,10 +104,11 @@ Everything runs on the main thread except the control socket's, which reads only
 
 1. If the control socket answers `ping`, another instance runs: exit 1.
 2. `NSApplication.shared` with activation policy `.prohibited`: no Dock icon, no menu bar.
-3. Ignore `SIGPIPE`, before the socket opens, so a client that hangs up before its answer cannot kill the service **[F32]**. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it. If the socket stops accepting connections, exit with 75 to be restarted: without it, `status` cannot reach the service, and a second one would not see it running.
-4. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
-5. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
-6. `NSApp.run()`.
+3. Ignore `SIGPIPE`, before the socket opens, so a client that hangs up before its answer cannot kill the service **[F32]**. Open the control socket and install signal handlers: `SIGTERM` and `SIGINT` remove the socket and exit 0, so launchd does not restart it. If the socket stops accepting connections, exit with 75 to be restarted: without it, `status` cannot reach the service, and a second one would not see it running. Every exit shows Teams again first if a quiet minimize has it hidden **[F33]**.
+4. If an earlier service left `teams-unfloat.teams-hidden`, it stopped during a quiet minimize: read and remove the file, and show Teams again when `Rules` says to **[F35]**. **Specified by** `Tests/TeamsUnfloatTests/RulesTests.swift`.
+5. Observe `com.apple.accessibility.api` with immediate delivery **[F26, F27]**. If `AXIsProcessTrusted()`: start. Otherwise call `AXIsProcessTrustedWithOptions` with the prompt once, which adds the binary to the list in System Settings **[F6]**, and wait.
+6. On each notification, check the permission a second later **[F26]**: granted, start; taken away while running, and still so a second later, exit with 75 so that launchd starts a fresh process, which waits for it again without the prompt: a file `teams-unfloat.permission-taken` beside the control socket says the permission was switched off, and is removed once it is granted. While waiting, also check every 60 seconds, in case no notification comes. **Specified by** `Tests/TeamsUnfloatTests/ServiceTests.swift`.
+7. `NSApp.run()`.
 
 ### Control socket
 
@@ -116,7 +122,7 @@ Label `io.github.np25071984.teams-unfloat`, file `~/Library/LaunchAgents/<label>
 - **stop**: `bootout`, then remove the file, so it stays off at the next login until `start` writes it again.
 - **restart**: as start if not loaded or changed, else `kickstart -k`.
 - `bootstrap` is retried every 200ms for up to 3s **[F14]**.
-- **uninstall**: bootout, remove the plist, the log and the binary.
+- **uninstall**: bootout, remove the plist, the log, the files left beside the control socket, and the binary.
 
 `brew services` owns the service when its agent file exists (`sh.brew.teams-unfloat`, or `homebrew.mxcl.teams-unfloat` **[F16]**), or when the binary is Homebrew's: in a Cellar, or the service's copy in `var/teams-unfloat` (**specified by** `ServiceTests.swift`). Start, stop and restart then run `brew services <cmd> teams-unfloat`.
 
@@ -145,8 +151,10 @@ Named on the type that owns them, with the reason:
 |---|---|---|
 | Checks after an event | 0.3s, 1s | `Rules.settleDelays` **[F21]** |
 | Steps of a quiet minimize | 50ms | `Rules.hideSettle` **[F22]** |
+| Wait for Teams to be shown, quitting or starting | 0.5s, looking every 10ms | `Rules.showWait`, `Rules.showPoll` **[F33]** |
 | No second quiet minimize within | 2s | `Rules.quietRepeatGuard` **[F20]** |
 | Frame tolerance | 1pt | `Rules.frameTolerance` |
+| Show Teams again at start, after a quiet minimize cut short within | 60s | `Rules.hiddenRecoveryWindow` |
 | The floating window's subrole, level, size | `AXSystemDialog`, 19, 465×249 | `Rules.floatingSubrole`, `floatingLayer`, `floatingSize` **[F29]** |
 | Permission check after its notification | 1s | `Daemon.permissionSettle` **[F26]** |
 | Permission check while waiting, without a notification | 60s | `Daemon.permissionFallback` |
@@ -166,6 +174,7 @@ A change is done when `swift test` passes and these do, on a real desktop during
 - [ ] Going back to the meeting's Space leaves the meeting window alone.
 - [ ] Minimizing the meeting window while staying in Teams minimizes the floating window, with the animation, and Teams stays the active app.
 - [ ] Restoring the meeting window from the Dock: Teams removes the floating window, and the meeting window stays.
+- [ ] A service that died while it had Teams hidden is made up for at the next start: hide Teams with ⌘H, write its pid and `date +%s` to `teams-unfloat.teams-hidden` beside the control socket, and `teams-unfloat restart`; Teams shows again, and the log says so.
 - [ ] `teams-unfloat status` shows the floating window's state and the count.
 - [ ] Outside calls, and in a call while nothing changes, `top -pid <pid> -stats cpu,idlew` shows about 0% CPU and no idle wakeups.
 - [ ] After `teams-unfloat stop` and logging out and in, the service is not running.

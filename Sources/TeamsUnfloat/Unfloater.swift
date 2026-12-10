@@ -14,9 +14,10 @@ final class Unfloater {
     private var observedPID: pid_t = 0
     /// The checks that follow the latest event; a newer event replaces them.
     private var settleChecks: [DispatchWorkItem] = []
-    /// Between hiding Teams and showing it again, when its windows say nothing
-    /// about where you are.
-    private var minimizingQuietly = false
+    /// Teams, between hiding it for a quiet minimize and showing it again,
+    /// when its windows say nothing about where you are.
+    private var hiddenTeams: NSRunningApplication?
+    private var minimizingQuietly: Bool { hiddenTeams != nil }
     private var lastQuietMinimize = Date.distantPast
     /// Checks run again since the latest event because Teams did not answer.
     private var retries = 0
@@ -175,15 +176,23 @@ final class Unfloater {
         // Hidden, Teams' windows are off screen, and a window minimized then
         // goes to the Dock with no animation. Shown again, Teams brings back
         // its other windows and leaves that one in the Dock [F22].
-        minimizingQuietly = true
+        hiddenTeams = app
         lastQuietMinimize = Date()
+        // Written first, so that a service that dies before showing Teams
+        // again leaves word for the next one.
+        Self.markHidden(pid: pid)
         app.hide()
         DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) { [weak self] in
+            // Not once a quit has shown Teams again, while it waits for that.
+            guard self?.minimizingQuietly != false else { return }
             let answer = Self.setMinimized(window)
             DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) {
-                app.unhide()
-                guard let self else { return }
-                self.minimizingQuietly = false
+                guard let self else {
+                    app.unhide()
+                    try? FileManager.default.removeItem(atPath: Self.hiddenMarker)
+                    return
+                }
+                self.showTeamsAgain()
                 if answer == .done {
                     self.report.update { $0.minimizedCount += 1 }
                     Log.info("minimized the floating window quietly (\(source))")
@@ -195,6 +204,66 @@ final class Unfloater {
             }
         }
         return false
+    }
+
+    // MARK: Never leaving Teams hidden
+
+    /// Present while a quiet minimize has Teams hidden, and left by a service
+    /// that quits or dies before it is sure Teams showed again: Teams' pid and
+    /// when it was hidden, in seconds since 1970. In the per-user temporary
+    /// directory, beside the control socket [F11].
+    static var hiddenMarker: String {
+        (Control.directory as NSString).appendingPathComponent("teams-unfloat.teams-hidden")
+    }
+
+    private static func markHidden(pid: pid_t) {
+        let text = Rules.hiddenMarker(pid: pid, hiddenAt: Date())
+        FileManager.default.createFile(atPath: hiddenMarker, contents: Data(text.utf8))
+    }
+
+    /// Shows Teams again if a quiet minimize has it hidden. `quitting`: the
+    /// service exits straight after, so it first waits for Teams to be shown,
+    /// and keeps the file if it is not, for the next start [F33].
+    func showTeamsAgain(quitting: Bool = false) {
+        guard let app = hiddenTeams else { return }
+        app.unhide()
+        hiddenTeams = nil
+        if quitting, Rules.keepHiddenMarkerOnQuit(teamsShown: Self.waitUntilShown(app)) { return }
+        try? FileManager.default.removeItem(atPath: Self.hiddenMarker)
+    }
+
+    /// Waits until Teams is shown or `Rules.showWait` has passed. Whether it
+    /// was shown. Each look asks for Teams afresh, since an instance kept
+    /// updates `isHidden` only as the main thread's events are handled, which
+    /// they are not while it waits, as in a signal handler [F33].
+    private static func waitUntilShown(_ app: NSRunningApplication) -> Bool {
+        let pid = app.processIdentifier
+        let deadline = Date().addingTimeInterval(Rules.showWait)
+        while true {
+            guard let current = NSRunningApplication(processIdentifier: pid) else { return true }
+            if !current.isHidden { return true }
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: Rules.showPoll)
+        }
+    }
+
+    /// At start, before the permission, which showing Teams does not need
+    /// [F35]: shows Teams again if an earlier service hid it for a quiet
+    /// minimize and stopped before it was sure Teams showed again, as `Rules`
+    /// decides from the file it left. Waits for Teams to be shown, so that the
+    /// first check does not take it for hidden by you.
+    static func showTeamsLeftHidden() {
+        guard let text = try? String(contentsOfFile: hiddenMarker, encoding: .utf8) else { return }
+        try? FileManager.default.removeItem(atPath: hiddenMarker)
+        let (hiddenPID, hiddenAt) = Rules.parseHiddenMarker(text)
+        let app = teams()
+        guard Rules.shouldShowTeamsAtStart(
+            teamsIsHidden: app?.isHidden ?? false, hiddenPID: hiddenPID, teamsPID: app?.processIdentifier,
+            secondsSinceHidden: hiddenAt.map { Date().timeIntervalSince($0) }), let app
+        else { return }
+        app.unhide()
+        Log.warn("an earlier run stopped while it had Teams hidden; showing Teams again")
+        if !waitUntilShown(app) { Log.warn("Teams is still hidden") }
     }
 
     // MARK: Notifications

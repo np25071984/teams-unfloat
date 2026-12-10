@@ -14,7 +14,7 @@ When the floating window appears, teams-unfloat minimizes it to the Dock, withou
 - **Back at the meeting**, nothing is touched: Teams takes the floating window away itself.
 - **Nothing else changes.** Only that one window is minimized, and Teams is never quit.
 
-To skip the animation, teams-unfloat hides Teams for about a tenth of a second, minimizes the window while it is hidden, and shows Teams again. It does this only while you are in another app, so it takes no focus away. If you have hidden Teams yourself, the window is minimized the ordinary way, with the animation; see [IMPLEMENTATION.md](IMPLEMENTATION.md#non-goals-and-known-gaps).
+To skip the animation, teams-unfloat hides Teams for about a tenth of a second, minimizes the window while it is hidden, and shows Teams again. It does this only while you are in another app, so it takes no focus away. Stopped or restarted in that tenth of a second, it shows Teams again before it quits; if it crashes, it does so when launchd starts it again. If you have hidden Teams yourself, the window is minimized the ordinary way, with the animation; see [IMPLEMENTATION.md](IMPLEMENTATION.md#non-goals-and-known-gaps).
 
 ## Is it for you?
 
