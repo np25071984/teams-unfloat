@@ -23,7 +23,7 @@ Each fact lives in one place. Do not repeat it in another. `CLAUDE.md` only impo
 
 ## Rules
 
-- **A behaviour change comes with a test.** Keep decision logic in the pure types (`Rules`, the static functions on `Service` and `Daemon`), not in `Unfloater`, which calls macOS, so it can be tested without a desktop. A new rule gets a test whose name states the rule and why.
+- **A behaviour change comes with a test.** Keep decision logic in the pure types (`Rules`, the static functions on `Service` and `Daemon`) and timing in `Timing`, which runs on an injected clock, not in `Unfloater`, which calls macOS, so it can be tested without a desktop. A new rule gets a test whose name states the rule and why.
 - **`IMPLEMENTATION.md` changes only for platform facts and wiring.** Do not copy into it what a test specifies; point to the test file. A newly found macOS or Teams behaviour becomes a numbered fact labelled *observed*, *documented* or *believed*, and the code that depends on it cites it as **[Fn]**. Relabel a fact when it is confirmed or disproved.
 - **Constants are named.** A number in the code that matters gets a `static let` with a comment on why it has that value, on the type that owns it.
 - **No history in the docs.** No "used to", earlier designs or release numbers outside `CHANGELOG.md`.

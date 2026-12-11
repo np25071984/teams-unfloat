@@ -4,7 +4,7 @@
 // window changing, another Space, and the app switches, launches and quits
 // that Rules says matter. Each runs a check at once and two more shortly
 // after [F2, F21]; with no events there is no work at all. What to do is
-// decided in Rules; this class only asks macOS and acts.
+// decided in Rules, and when, in Timing; this class only asks macOS and acts.
 
 import AppKit
 import ApplicationServices
@@ -12,15 +12,9 @@ import ApplicationServices
 final class Unfloater {
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
-    /// The checks that follow the latest event; a newer event replaces them.
-    private var settleChecks: [DispatchWorkItem] = []
-    /// Teams, between hiding it for a quiet minimize and showing it again,
-    /// when its windows say nothing about where you are.
+    private let timing: Timing
+    /// Teams, between hiding it for a quiet minimize and showing it again.
     private var hiddenTeams: NSRunningApplication?
-    private var minimizingQuietly: Bool { hiddenTeams != nil }
-    private var lastQuietMinimize = Date.distantPast
-    /// Checks run again since the latest event because Teams did not answer.
-    private var retries = 0
     /// The active app's bundle ID, to tell a switch away from Teams.
     private var activeApp: String?
     /// Whether the latest check found a floating window, or could not tell.
@@ -30,8 +24,13 @@ final class Unfloater {
     /// default of several seconds [F31]. Every call runs on the main thread,
     /// where every event is handled, so a hung Teams would freeze it. A
     /// responsive Teams answers in milliseconds; a check with a call that
-    /// times out is tried again (`Rules.retryDelay`).
+    /// times out is tried again (`Timing.retryDelay`).
     static let messagingTimeout: Float = 0.5
+
+    init(scheduler: Scheduler = MainQueue()) {
+        timing = Timing(scheduler: scheduler)
+        timing.check = { [weak self] settled in self?.check(settled: settled) ?? false }
+    }
 
     func start() {
         // On the system-wide element, it applies to every element this process
@@ -82,37 +81,14 @@ final class Unfloater {
 
     // MARK: Checks
 
-    /// Checks now, then again, settled, after each of `Rules.settleDelays`.
-    /// `unanswered`: Teams did not answer the work the event already did.
     private func event(unanswered: Bool = false) {
-        settleChecks.forEach { $0.cancel() }
-        retries = 0
-        settleChecks = Rules.settleDelays.map { delay in
-            let item = DispatchWorkItem { [weak self] in self?.settledCheck() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-            return item
-        }
-        let missed = check(settled: false)
-        retryIfNeeded(unanswered: unanswered || missed)
-    }
-
-    private func settledCheck() {
-        retryIfNeeded(unanswered: check(settled: true))
-    }
-
-    /// Checks again a little later if Teams did not answer [F31].
-    private func retryIfNeeded(unanswered: Bool) {
-        guard Rules.shouldRetry(unanswered: unanswered, retriesSoFar: retries) else { return }
-        retries += 1
-        let item = DispatchWorkItem { [weak self] in self?.settledCheck() }
-        settleChecks.append(item)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Rules.retryDelay, execute: item)
+        timing.event(unanswered: unanswered)
     }
 
     /// `settled`: one of the checks that follow an event, not the one at once.
-    /// Whether Teams left any of it unanswered.
+    /// Whether Teams left any of it unanswered. `Timing` runs it, and not while
+    /// a quiet minimize has Teams hidden.
     private func check(settled: Bool) -> Bool {
-        guard !minimizingQuietly else { return false }
         guard let app = Self.teams() else {
             stopObserving()
             floatingKnown = false
@@ -154,7 +130,7 @@ final class Unfloater {
     private func minimize(
         _ window: AXUIElement, pid: pid_t, settled: Bool, known: Bool = false, via source: String
     ) -> Bool {
-        guard !minimizingQuietly,
+        guard !timing.minimizingQuietly,
               known || isFloatingWindow(window, pid: pid),
               let app = NSRunningApplication(processIdentifier: pid)
         else { return false }
@@ -166,7 +142,7 @@ final class Unfloater {
         else { return !isMinimized }
         guard Rules.shouldMinimizeQuietly(
             teamsIsActive: app.isActive, teamsIsHidden: app.isHidden,
-            secondsSinceLastQuiet: Date().timeIntervalSince(lastQuietMinimize))
+            secondsSinceLastQuiet: timing.secondsSinceLastQuiet)
         else {
             guard Self.setMinimized(window) == .done else { return true }
             report.update { $0.minimizedCount += 1 }
@@ -176,33 +152,25 @@ final class Unfloater {
         // Hidden, Teams' windows are off screen, and a window minimized then
         // goes to the Dock with no animation. Shown again, Teams brings back
         // its other windows and leaves that one in the Dock [F22].
-        hiddenTeams = app
-        lastQuietMinimize = Date()
-        // Written first, so that a service that dies before showing Teams
-        // again leaves word for the next one.
-        Self.markHidden(pid: pid)
-        app.hide()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) { [weak self] in
-            // Not once a quit has shown Teams again, while it waits for that.
-            guard self?.minimizingQuietly != false else { return }
-            let answer = Self.setMinimized(window)
-            DispatchQueue.main.asyncAfter(deadline: .now() + Rules.hideSettle) {
-                guard let self else {
-                    app.unhide()
-                    try? FileManager.default.removeItem(atPath: Self.hiddenMarker)
-                    return
-                }
-                self.showTeamsAgain()
-                if answer == .done {
-                    self.report.update { $0.minimizedCount += 1 }
-                    Log.info("minimized the floating window quietly (\(source))")
-                } else if Rules.shouldCheckAgain(afterMinimize: answer) {
-                    // Within the retries left after the latest event, so that
-                    // a slow Teams is not hidden again and again.
-                    self.retryIfNeeded(unanswered: true)
-                }
-            }
-        }
+        timing.minimizeQuietly(
+            hide: {
+                hiddenTeams = app
+                // Written first, so that a service that dies before showing
+                // Teams again leaves word for the next one.
+                Self.markHidden(pid: pid)
+                app.hide()
+            },
+            minimize: { Self.setMinimized(window) },
+            show: { [weak self] in
+                if let self { return self.showTeamsAgain() }
+                app.unhide()
+                try? FileManager.default.removeItem(atPath: Self.hiddenMarker)
+            },
+            finished: { [weak self] answer in
+                guard answer == .done else { return }
+                self?.report.update { $0.minimizedCount += 1 }
+                Log.info("minimized the floating window quietly (\(source))")
+            })
         return false
     }
 
@@ -225,6 +193,7 @@ final class Unfloater {
     /// service exits straight after, so it first waits for Teams to be shown,
     /// and keeps the file if it is not, for the next start [F33].
     func showTeamsAgain(quitting: Bool = false) {
+        timing.endQuietMinimize()
         guard let app = hiddenTeams else { return }
         app.unhide()
         hiddenTeams = nil
