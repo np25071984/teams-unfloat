@@ -78,7 +78,8 @@ Each is labelled *observed*, *documented* or *believed*. Relabel a fact when it 
 | Type | File | Job |
 |---|---|---|
 | `Rules` | `Rules.swift` | The decisions: what is the floating window, whether to minimize it and whether quietly. Pure, tested |
-| `Unfloater` | `Unfloater.swift` | Asks Accessibility and the window server, and acts on `Rules` |
+| `Timing` | `Timing.swift` | When to check: after each event, again when Teams does not answer; the steps of a quiet minimize. Runs on an injected clock, tested |
+| `Unfloater` | `Unfloater.swift` | Asks Accessibility and the window server, and acts on `Rules` when `Timing` says |
 | `Daemon` | `Daemon.swift` | `teams-unfloat run`: permission, signals, the control socket's answers |
 | `Service` | `Service.swift` | launchd and `brew services`: start, stop, restart, status, uninstall |
 | `Control` | `Control.swift` | The control socket |
@@ -91,12 +92,12 @@ Everything runs on the main thread except the control socket's, which reads only
 - Events, and nothing else, start work: an `AXObserver` on Teams for `AXWindowCreated` and `AXFocusedWindowChanged`; on each new window `AXTitleChanged` **[F2]**; and `NSWorkspace` notifications for another Space, another active app, and an app launching or quitting. Each notification names its app, and the app left is the one activated before; which of them start a check is decided in `Rules`.
 - Each event runs a check at once and again 0.3s and 1s later, replacing the checks of the event before **[F21]**. A check minimizes a floating window that is on screen **[F3]**; a new floating window is minimized at once **[F2]**, or, when it is found by its shape rather than its title, by the check 0.3s later **[F29]**.
 - A floating window is one with the English title, or with the subrole, level and size of F29. The level is the window server's, found by matching frames; its list is copied only for a window whose subrole matches **[F3, F29]**.
-- Every Accessibility call times out after 0.5s, set once on the system-wide element, and a check stops calling Teams after 1s **[F31]**. Each call's answer is sorted into done, unanswered (`kAXErrorCannotComplete`, or out of time) and refused (any other error); which of them lead to a retry, and when Teams counts as watched, is decided in `Rules`.
+- Every Accessibility call times out after 0.5s, set once on the system-wide element, and a check stops calling Teams after 1s **[F31]**. Each call's answer is sorted into done, unanswered (`kAXErrorCannotComplete`, or out of time) and refused (any other error); which of them lead to a retry is decided in `Timing`, and when Teams counts as watched in `Rules`.
 - Each check records what it found in a report behind a lock: Teams' pid, the floating window's state, when it checked, and how many were minimized. `status` answers from it on the control socket's thread, without waiting for the main thread or asking Teams.
-- Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. Checks are skipped in between, when Teams' windows are hidden by teams-unfloat, not by you. Before hiding Teams it writes Teams' pid and the time to `teams-unfloat.teams-hidden` beside the control socket, and removes the file once Teams is shown again. Every exit of the service, `stop` and `restart` included **[F34]**, shows Teams first if it is hidden, waits up to half a second for it to be shown, and keeps the file only if it was not **[F33]**. A service that dies without exiting leaves the file too. The next service reads it before it waits for the permission **[F35]**; when `Rules` says to show Teams, it does, and waits for Teams to be shown before the first check, which would otherwise take Teams for hidden by you. Otherwise the window is minimized with the animation **[F5]**: always while Teams is active, since hiding Teams would take your focus **[F23]**.
+- Minimizing is quiet when `Rules` allows it: hide Teams, set `kAXMinimizedAttribute` 50ms later, unhide 50ms after that **[F22]**. `Timing` skips checks in between, when Teams' windows are hidden by teams-unfloat, not by you. Before hiding Teams it writes Teams' pid and the time to `teams-unfloat.teams-hidden` beside the control socket, and removes the file once Teams is shown again. Every exit of the service, `stop` and `restart` included **[F34]**, shows Teams first if it is hidden, waits up to half a second for it to be shown, and keeps the file only if it was not **[F33]**. A service that dies without exiting leaves the file too. The next service reads it before it waits for the permission **[F35]**; when `Rules` says to show Teams, it does, and waits for Teams to be shown before the first check, which would otherwise take Teams for hidden by you. Otherwise the window is minimized with the animation **[F5]**: always while Teams is active, since hiding Teams would take your focus **[F23]**.
 - While Teams is active, a floating window is minimized only by the checks after an event, giving Teams time to remove it itself when the meeting window is back in view **[F3, F30]**, and not while it has focus. "Teams is active" means it is the active app, not that a Teams window is on screen **[F24]**.
 
-**Specified by** `Tests/TeamsUnfloatTests/RulesTests.swift`.
+**Specified by** `Tests/TeamsUnfloatTests/RulesTests.swift` and `Tests/TeamsUnfloatTests/TimingTests.swift`.
 
 ## Service
 
@@ -149,8 +150,8 @@ Named on the type that owns them, with the reason:
 
 | Constant | Value | Where |
 |---|---|---|
-| Checks after an event | 0.3s, 1s | `Rules.settleDelays` **[F21]** |
-| Steps of a quiet minimize | 50ms | `Rules.hideSettle` **[F22]** |
+| Checks after an event | 0.3s, 1s | `Timing.settleDelays` **[F21]** |
+| Steps of a quiet minimize | 50ms | `Timing.hideSettle` **[F22]** |
 | Wait for Teams to be shown, quitting or starting | 0.5s, looking every 10ms | `Rules.showWait`, `Rules.showPoll` **[F33]** |
 | No second quiet minimize within | 2s | `Rules.quietRepeatGuard` **[F20]** |
 | Frame tolerance | 1pt | `Rules.frameTolerance` |
@@ -160,7 +161,7 @@ Named on the type that owns them, with the reason:
 | Permission check while waiting, without a notification | 60s | `Daemon.permissionFallback` |
 | Accessibility call timeout | 0.5s | `Unfloater.messagingTimeout` **[F31]** |
 | Calls into Teams per check | 1s | `Rules.checkBudget` **[F31]** |
-| Check again after Teams did not answer | 0.5s, up to 10 times | `Rules.retryDelay`, `Rules.maxRetries` **[F31]** |
+| Check again after Teams did not answer | 0.5s, up to 10 times | `Timing.retryDelay`, `Timing.maxRetries` **[F31]** |
 | A command's wait for the service's answer | 5s | `Control.requestTimeout` |
 | Accept again when out of descriptors or memory | 1s | `Control.acceptBackOff` |
 | Bootstrap retry | 200ms × 15 | `Service.bootstrap` **[F14]** |
