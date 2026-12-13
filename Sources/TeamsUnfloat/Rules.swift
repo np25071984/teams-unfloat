@@ -24,17 +24,6 @@ enum Rules {
     /// server and Accessibility report whole points, so less than one point.
     static let frameTolerance: CGFloat = 1
 
-    /// Notifications can come while the meeting window is still leaving the
-    /// screen, when nothing may be minimized yet, so each is followed by checks
-    /// this long after it. They are the only timers: with no events, the
-    /// service never wakes [F2, F21].
-    static let settleDelays: [TimeInterval] = [0.3, 1]
-
-    /// How long to give Teams between being hidden, its floating window being
-    /// minimized and being shown again. Enough for the hide to take effect
-    /// before the minimize, so that it has no animation [F22].
-    static let hideSettle: TimeInterval = 0.05
-
     /// How long the service, quitting or starting, waits for a Teams it asked
     /// to show to be shown [F33]. Showing it takes well under a tenth of a
     /// second [F22]; this is ample, and short enough not to slow a stop.
@@ -53,13 +42,6 @@ enum Rules {
     /// as unanswered [F31], so that a slow Teams cannot hold the main thread,
     /// where every event is handled, for long.
     static let checkBudget: TimeInterval = 1
-
-    /// A check that Teams did not answer, slow or hung, is tried again this
-    /// long after [F31], up to `maxRetries` times after one event, so that a
-    /// floating window that appeared while Teams was busy is still minimized,
-    /// and a hung Teams is not asked forever.
-    static let retryDelay: TimeInterval = 0.5
-    static let maxRetries = 10
 
     /// Whether one of Teams' windows is the floating window: by its English
     /// title, or, in any language, by its subrole, level and size together.
@@ -173,21 +155,9 @@ enum Rules {
         !teamsShown
     }
 
-    /// Whether to check again after a check that Teams did not answer in full.
-    static func shouldRetry(unanswered: Bool, retriesSoFar: Int) -> Bool {
-        unanswered && retriesSoFar < maxRetries
-    }
-
     /// How Teams answered a call: done; not in time, slow or hung [F31]; or
     /// refused, as for a window it has just closed.
     enum Answer: Equatable { case done, unanswered, refused }
-
-    /// Whether to check again after a quiet minimize failed: only when Teams
-    /// did not answer in time. A refused one is for a window that is gone, as
-    /// when Teams takes the floating window away itself during the hide.
-    static func shouldCheckAgain(afterMinimize answer: Answer) -> Bool {
-        answer == .unanswered
-    }
 
     /// Whether Teams is watched, from how it answered the two notifications
     /// asked for: new windows, which are what matter, must be accepted; focus

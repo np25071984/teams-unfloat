@@ -264,33 +264,6 @@ struct RulesTests {
         #expect(!Rules.shouldShowTeamsAtStart(teamsIsHidden: true, hiddenPID: hidden, teamsPID: teams, secondsSinceHidden: 5))
     }
 
-    @Test("a check Teams did not answer is tried again, so a floating window that appeared while Teams was busy is still minimized")
-    func retryUnanswered() {
-        #expect(Rules.shouldRetry(unanswered: true, retriesSoFar: 0))
-    }
-
-    @Test("a check Teams answered is not tried again: no timers without a reason")
-    func noRetryWhenAnswered() {
-        #expect(!Rules.shouldRetry(unanswered: false, retriesSoFar: 0))
-    }
-
-    @Test("a hung Teams is not asked forever: retries stop after a limit, until the next event")
-    func retriesStop() {
-        #expect(Rules.shouldRetry(unanswered: true, retriesSoFar: Rules.maxRetries - 1))
-        #expect(!Rules.shouldRetry(unanswered: true, retriesSoFar: Rules.maxRetries))
-    }
-
-    @Test("a quiet minimize Teams did not answer in time is checked again, so the window is still minimized once Teams answers")
-    func checkAgainAfterUnansweredMinimize() {
-        #expect(Rules.shouldCheckAgain(afterMinimize: .unanswered))
-    }
-
-    @Test("a quiet minimize Teams refused is not: the window is gone, as when Teams took it away during the hide")
-    func noCheckAfterRefusedMinimize() {
-        #expect(!Rules.shouldCheckAgain(afterMinimize: .refused))
-        #expect(!Rules.shouldCheckAgain(afterMinimize: .done))
-    }
-
     @Test("Teams is watched once it accepts new-window notifications, which are what matter")
     func watchingWithBoth() {
         #expect(Rules.isWatching(windowCreated: .done, focusChanged: .done))
